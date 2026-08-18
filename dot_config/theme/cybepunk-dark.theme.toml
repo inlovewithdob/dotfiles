@@ -1,0 +1,100 @@
+
+[base]
+background      = "$neutral.950"
+surface         = "$neutral.925"
+surface_alt     = "$neutral.900"
+surface_raised  = "$neutral.850"
+overlay         = "$neutral.975"
+border          = "$neutral.800"
+border_subtle   = "$neutral.850"
+
+[text]
+primary         = "$neutral.100"
+secondary       = "$neutral.300"
+muted           = "$neutral.400"
+disabled        = "$neutral.600"
+inverse         = "$neutral.950"
+
+[accent]
+primary         = "$cyan.500"
+primary_soft    = "$cyan.700"
+primary_bright  = "$cyan.300"
+
+
+secondary       = "$magenta.500"
+secondary_soft  = "$magenta.700"
+secondary_bright = "$magenta.300"
+
+
+tertiary        = "$purple.500"
+
+[interaction]
+
+focus           = "$cyan.500"
+hover           = "$neutral.900"
+active          = "$neutral.850"
+selection       = "$blue.700"
+selection_text  = "$neutral.100"
+cursor          = "$cyan.500"
+cursor_text     = "$neutral.950"
+
+[status]
+running         = "$cyan.500"
+success         = "$green.500"
+warning         = "$yellow.500"
+error           = "$red.500"
+info            = "$blue.500"
+
+[status_soft]
+running         = "$cyan.700"
+success         = "$green.700"
+warning         = "$yellow.700"
+error           = "$red.700"
+info            = "$blue.700"
+
+[diagnostic]
+hint            = "$purple.400"
+info            = "$blue.500"
+warning         = "$yellow.500"
+error           = "$red.500"
+
+[git]
+added           = "$green.500"
+modified        = "$blue.500"
+deleted         = "$red.500"
+renamed         = "$purple.500"
+untracked       = "$cyan.500"
+ignored         = "$neutral.600"
+conflict        = "$magenta.500"
+
+[highlight]
+match           = "$yellow.500"
+search          = "$cyan.700"
+reference       = "$purple.700"
+
+[terminal]
+black           = "$neutral.950"
+red             = "$red.500"
+green           = "$green.500"
+yellow          = "$yellow.500"
+blue            = "$blue.500"
+magenta         = "$magenta.500"
+cyan            = "$cyan.500"
+white           = "$neutral.100"
+
+[terminal_bright]
+black           = "$neutral.700"
+red             = "$red.300"
+green           = "$green.300"
+yellow          = "$yellow.300"
+blue            = "$blue.300"
+magenta         = "$magenta.300"
+cyan            = "$cyan.300"
+white           = "$neutral.50"
+
+
+
+
+
+
+
