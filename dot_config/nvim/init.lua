@@ -289,6 +289,66 @@ vim.keymap.set("n", "<leader>ti", "<cmd>InspectTree<CR>", {
     desc = "Inspect Tree-sitter tree",
 })
 
+local function open_project_oil_split(split_command)
+    local root = require("project_state").get_root()
+
+    vim.cmd(split_command)
+
+    if not root
+        or vim.fn.isdirectory(
+            vim.fs.joinpath(root, ".nvim")
+        ) ~= 1
+    then
+        return
+    end
+
+    vim.cmd("Oil " .. vim.fn.fnameescape(root))
+end
+
+local function run_split_command(split_command, args)
+    if args ~= "" then
+        vim.cmd(split_command .. " " .. args)
+        return
+    end
+
+    open_project_oil_split(split_command)
+end
+
+vim.api.nvim_create_user_command("ProjectOilSplit", function(options)
+    run_split_command("split", options.args)
+end, {
+    nargs = "*",
+    complete = "file",
+})
+
+vim.api.nvim_create_user_command("ProjectOilVsplit", function(options)
+    run_split_command("vsplit", options.args)
+end, {
+    nargs = "*",
+    complete = "file",
+})
+
+vim.cmd([[
+cnoreabbrev <expr> split getcmdtype() ==# ':' && getcmdline() ==# 'split' ? 'ProjectOilSplit' : 'split'
+cnoreabbrev <expr> vsplit getcmdtype() ==# ':' && getcmdline() ==# 'vsplit' ? 'ProjectOilVsplit' : 'vsplit'
+]])
+
+for _, lhs in ipairs({ "<C-w>s", "<C-w><C-s>" }) do
+    vim.keymap.set("n", lhs, function()
+        open_project_oil_split("split")
+    end, {
+        desc = "Split with project Oil",
+    })
+end
+
+for _, lhs in ipairs({ "<C-w>v", "<C-w><C-v>" }) do
+    vim.keymap.set("n", lhs, function()
+        open_project_oil_split("vsplit")
+    end, {
+        desc = "Vsplit with project Oil",
+    })
+end
+
 local function close_floats()
     local closed = false
 
@@ -314,6 +374,18 @@ vim.keymap.set("n", "<Esc>", function()
     vim.cmd("quit")
 end, {
     desc = "Close popup or window",
+})
+
+vim.keymap.set("n", [[\q<CR>]], "<cmd>qa<CR>", {
+    desc = "Quit Neovim",
+})
+
+vim.keymap.set("n", [[\q!<CR>]], "<cmd>qa!<CR>", {
+    desc = "Force quit Neovim",
+})
+
+vim.keymap.set("n", [[\wq<CR>]], "<cmd>wqa<CR>", {
+    desc = "Save all and quit Neovim",
 })
 
 -- Save
@@ -343,28 +415,243 @@ vim.keymap.set("i", "<C-y>", "<C-o><C-r>", {
 
 local terminal_buf = nil
 local terminal_win = nil
+local pending_terminal_state = nil
+local terminal_last_cwd = nil
+
+local function find_terminal_window()
+  if not terminal_buf or not vim.api.nvim_buf_is_valid(terminal_buf) then
+    return nil
+  end
+
+  for _, win in ipairs(vim.fn.win_findbuf(terminal_buf)) do
+    if vim.api.nvim_win_is_valid(win) then
+      return win
+    end
+  end
+
+  return nil
+end
+
+local function terminal_job_is_running()
+  if not terminal_buf or not vim.api.nvim_buf_is_valid(terminal_buf) then
+    return false
+  end
+
+  local job = vim.b[terminal_buf].terminal_job_id
+
+  if type(job) ~= "number" then
+    return false
+  end
+
+  local ok, statuses = pcall(vim.fn.jobwait, { job }, 0)
+
+  return ok and statuses[1] == -1
+end
+
+local function terminal_cwd()
+  if not terminal_job_is_running() then
+    return nil
+  end
+
+  local job = vim.b[terminal_buf].terminal_job_id
+  local ok, process = pcall(vim.fn.jobpid, job)
+
+  if not ok or type(process) ~= "number" or process <= 0 then
+    return nil
+  end
+
+  local cwd = vim.uv.fs_readlink("/proc/" .. process .. "/cwd")
+
+  if not cwd then
+    return nil
+  end
+
+  local root = require("project_state").get_root()
+
+  if not root then
+    return nil
+  end
+
+  return vim.fs.relpath(root, vim.fs.normalize(cwd))
+end
+
+local function resolve_terminal_cwd(relative)
+  local root = require("project_state").get_root()
+
+  if not root or type(relative) ~= "string" then
+    return root
+  end
+
+  local absolute = vim.fs.normalize(vim.fs.joinpath(root, relative))
+
+  if not vim.fs.relpath(root, absolute)
+      or vim.fn.isdirectory(absolute) ~= 1
+  then
+    return root
+  end
+
+  return absolute
+end
+
+local function open_terminal(options, use_current_window)
+  options = options or {}
+
+  if use_current_window then
+    terminal_win = vim.api.nvim_get_current_win()
+  else
+    vim.cmd("botright split")
+    terminal_win = vim.api.nvim_get_current_win()
+  end
+
+  if terminal_job_is_running() then
+    vim.api.nvim_win_set_buf(terminal_win, terminal_buf)
+  else
+    if terminal_buf and vim.api.nvim_buf_is_valid(terminal_buf) then
+      pcall(vim.api.nvim_buf_delete, terminal_buf, { force = true })
+    end
+
+    local cwd = resolve_terminal_cwd(options.cwd)
+
+    terminal_last_cwd = options.cwd or "."
+
+    vim.cmd("enew")
+
+    local command = { vim.o.shell }
+    local output_file
+
+    if type(options.output) == "table" and #options.output > 0 then
+      local lines = {}
+
+      for _, line in ipairs(options.output) do
+        if type(line) == "string" then
+          table.insert(lines, line)
+        end
+      end
+
+      if #lines > 0 then
+        output_file = vim.fn.tempname()
+
+        local ok_write = pcall(
+          vim.fn.writefile,
+          lines,
+          output_file
+        )
+
+        if ok_write then
+          command = {
+            "/bin/sh",
+            "-c",
+            [[cat -- "$1"; rm -f -- "$1"; exec "$2"]],
+            "nvim-terminal-restore",
+            output_file,
+            vim.o.shell,
+          }
+        else
+          output_file = nil
+        end
+      end
+    end
+
+    local job = vim.fn.jobstart(command, {
+      term = true,
+      cwd = cwd,
+    })
+
+    if job <= 0 then
+      if output_file then
+        vim.fn.delete(output_file)
+      end
+
+      vim.notify(
+        "Could not start terminal",
+        vim.log.levels.ERROR
+      )
+    end
+
+    terminal_buf = vim.api.nvim_get_current_buf()
+  end
+
+  if not use_current_window then
+    vim.cmd("startinsert")
+  end
+end
 
 local function toggle_terminal()
   -- Terminal is currently visible -> hide its window.
-  if terminal_win and vim.api.nvim_win_is_valid(terminal_win) then
+  terminal_win = find_terminal_window()
+
+  if terminal_win then
     vim.api.nvim_win_hide(terminal_win)
     terminal_win = nil
     return
   end
 
-  -- Create a new bottom split.
-  vim.cmd("botright split")
-  terminal_win = vim.api.nvim_get_current_win()
+  local options = pending_terminal_state or {}
+  pending_terminal_state = nil
+  open_terminal(options, false)
+end
 
-  -- Reuse the existing terminal buffer if it is still alive.
-  if terminal_buf and vim.api.nvim_buf_is_valid(terminal_buf) then
-    vim.api.nvim_win_set_buf(terminal_win, terminal_buf)
-  else
-    vim.cmd("terminal")
-    terminal_buf = vim.api.nvim_get_current_buf()
+local function terminal_output()
+  if not terminal_buf or not vim.api.nvim_buf_is_valid(terminal_buf) then
+    return {}
   end
 
-  vim.cmd("startinsert")
+  local lines = vim.api.nvim_buf_get_lines(
+    terminal_buf,
+    0,
+    -1,
+    false
+  )
+
+  -- Empty screen rows at the bottom are layout, not terminal output.
+  while #lines > 0 and lines[#lines] == "" do
+    table.remove(lines)
+  end
+
+  return lines
+end
+
+local function save_terminal_state()
+  if not terminal_buf or not vim.api.nvim_buf_is_valid(terminal_buf) then
+    if pending_terminal_state then
+      return {
+        cwd = pending_terminal_state.cwd,
+        output = pending_terminal_state.output,
+      }
+    end
+
+    return nil
+  end
+
+  terminal_last_cwd = terminal_cwd() or terminal_last_cwd or "."
+
+  return {
+    cwd = terminal_last_cwd,
+    output = terminal_output(),
+  }
+end
+
+local function restore_terminal_state(state)
+  if type(state) ~= "table" then
+    return
+  end
+
+  pending_terminal_state = {
+    cwd = state.cwd,
+    output = type(state.output) == "table" and state.output or {},
+  }
+end
+
+local function is_terminal_buffer(buf)
+  return terminal_buf == buf
+      and vim.api.nvim_buf_is_valid(buf)
+end
+
+local function restore_terminal_window()
+  local options = pending_terminal_state or {}
+
+  pending_terminal_state = nil
+  open_terminal(options, true)
 end
 
 vim.api.nvim_create_user_command("ToggleTerminal", toggle_terminal, {})
@@ -387,4 +674,11 @@ vim.keymap.set(
 
 -- My plugins --
 
-require("project_state").setup()
+require("project_state").setup({
+  terminal = {
+    save = save_terminal_state,
+    restore = restore_terminal_state,
+    is_buffer = is_terminal_buffer,
+    open_window = restore_terminal_window,
+  },
+})
