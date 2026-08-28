@@ -289,32 +289,6 @@ vim.keymap.set("n", "<leader>ti", "<cmd>InspectTree<CR>", {
     desc = "Inspect Tree-sitter tree",
 })
 
-vim.keymap.set("n", "<leader>rr", function()
-    local root = require("project_state").get_root()
-
-    if not root then
-        vim.notify(
-            "No active project. Open Neovim with a directory.",
-            vim.log.levels.WARN
-        )
-        return
-    end
-
-    -- Run the latest saved version.
-    if vim.bo.modified then
-        vim.cmd("write")
-    end
-
-    vim.cmd("botright 12split")
-    vim.cmd(
-        "terminal cd "
-            .. vim.fn.shellescape(root)
-            .. " && go run ."
-    )
-end, {
-    desc = "Run Go project",
-})
-
 local function close_floats()
     local closed = false
 
@@ -366,6 +340,50 @@ vim.keymap.set("n", "<C-y>", "<C-r>", {
 vim.keymap.set("i", "<C-y>", "<C-o><C-r>", {
     desc = "Redo",
 })
+
+local terminal_buf = nil
+local terminal_win = nil
+
+local function toggle_terminal()
+  -- Terminal is currently visible -> hide its window.
+  if terminal_win and vim.api.nvim_win_is_valid(terminal_win) then
+    vim.api.nvim_win_hide(terminal_win)
+    terminal_win = nil
+    return
+  end
+
+  -- Create a new bottom split.
+  vim.cmd("botright split")
+  terminal_win = vim.api.nvim_get_current_win()
+
+  -- Reuse the existing terminal buffer if it is still alive.
+  if terminal_buf and vim.api.nvim_buf_is_valid(terminal_buf) then
+    vim.api.nvim_win_set_buf(terminal_win, terminal_buf)
+  else
+    vim.cmd("terminal")
+    terminal_buf = vim.api.nvim_get_current_buf()
+  end
+
+  vim.cmd("startinsert")
+end
+
+vim.api.nvim_create_user_command("ToggleTerminal", toggle_terminal, {})
+
+-- Open terminal from Normal mode.
+vim.keymap.set(
+  "n",
+  "<S-Tab>",
+  "<cmd>ToggleTerminal<CR>",
+  { desc = "Toggle terminal" }
+)
+
+-- Close terminal while typing inside it.
+vim.keymap.set(
+  "t",
+  "<S-Tab>",
+  [[<C-\><C-n><cmd>ToggleTerminal<CR>]],
+  { desc = "Toggle terminal" }
+)
 
 -- My plugins --
 
