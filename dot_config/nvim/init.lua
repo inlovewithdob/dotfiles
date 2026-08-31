@@ -30,6 +30,129 @@ vim.opt.fillchars:append({
 vim.opt.number = true
 vim.opt.relativenumber = true
 vim.opt.cursorline = true
+vim.opt.clipboard = "unnamedplus"
+
+vim.opt.autoread = true
+
+local external_change_stamps = {}
+
+local function get_external_change_stamp(path)
+    local stat = vim.uv.fs_stat(path)
+
+    if not stat or stat.type ~= "file" then
+        return nil
+    end
+
+    return table.concat({
+        stat.dev or "",
+        stat.ino or "",
+        stat.size or "",
+        stat.mtime.sec or "",
+        stat.mtime.nsec or "",
+    }, ":")
+end
+
+local function remember_external_change_stamp(buf)
+    if not vim.api.nvim_buf_is_valid(buf)
+        or vim.bo[buf].buftype ~= ""
+    then
+        return
+    end
+
+    local path = vim.api.nvim_buf_get_name(buf)
+
+    if path == "" then
+        return
+    end
+
+    external_change_stamps[buf] =
+        get_external_change_stamp(path)
+end
+
+local external_change_timer = vim.uv.new_timer()
+
+external_change_timer:start(
+    1000,
+    1000,
+    vim.schedule_wrap(function()
+        local buf = vim.api.nvim_get_current_buf()
+
+        if not vim.api.nvim_buf_is_valid(buf)
+            or vim.bo[buf].buftype ~= ""
+            or vim.api.nvim_buf_get_name(buf) == ""
+        then
+            return
+        end
+
+        local path = vim.api.nvim_buf_get_name(buf)
+        local current_stamp = get_external_change_stamp(path)
+        local previous_stamp = external_change_stamps[buf]
+
+        if not current_stamp then
+            return
+        end
+
+        if not previous_stamp then
+            external_change_stamps[buf] = current_stamp
+            return
+        end
+
+        if current_stamp == previous_stamp
+            or vim.bo[buf].modified
+        then
+            return
+        end
+
+        local view = vim.fn.winsaveview()
+        local ok = pcall(
+            vim.cmd,
+            "silent keepjumps keepalt edit!"
+        )
+
+        if ok then
+            remember_external_change_stamp(buf)
+            vim.fn.winrestview(view)
+        end
+    end)
+)
+
+local external_change_group = vim.api.nvim_create_augroup(
+    "ExternalChangeReload",
+    { clear = true }
+)
+
+vim.api.nvim_create_autocmd({
+    "BufReadPost",
+    "BufWritePost",
+}, {
+    group = external_change_group,
+    callback = function(event)
+        remember_external_change_stamp(event.buf)
+    end,
+})
+
+vim.api.nvim_create_autocmd({
+    "BufDelete",
+    "BufWipeout",
+}, {
+    group = external_change_group,
+    callback = function(event)
+        external_change_stamps[event.buf] = nil
+    end,
+})
+
+vim.api.nvim_create_autocmd("VimLeavePre", {
+    group = external_change_group,
+    callback = function()
+        if external_change_timer:is_active() then
+            external_change_timer:stop()
+        end
+
+        if not external_change_timer:is_closing() then
+            external_change_timer:close()
+        end
+    end,
+})
 
 vim.api.nvim_set_hl(0, "CursorLineNr", {
     fg = "#FF6B00",
