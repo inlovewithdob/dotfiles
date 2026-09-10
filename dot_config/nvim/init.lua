@@ -19,6 +19,10 @@ vim.pack.add({
     "https://github.com/stevearc/conform.nvim",
 
     "https://github.com/nvim-mini/mini.icons",
+
+    "https://github.com/nvim-lualine/lualine.nvim",
+
+    "https://github.com/akinsho/bufferline.nvim",
 })
 
 -- configuration --
@@ -156,14 +160,9 @@ vim.api.nvim_create_autocmd("VimLeavePre", {
     end,
 })
 
-vim.api.nvim_set_hl(0, "CursorLineNr", {
-    fg = "#FF6B00",
-    bold = true,
-})
-
-vim.api.nvim_set_hl(0, "CursorLine", {
-    bg = "#1F1712",
-})
+dofile(vim.fn.expand(
+    "~/.config/theme/generated/neovim/cyberpunk-dark.lua"
+))
 
 require("telescope").setup({})
 
@@ -201,6 +200,8 @@ require("conform").setup({
 })
 
 require("mini.icons").setup()
+MiniIcons.mock_nvim_web_devicons()
+require("theme_ui").setup()
 
 require("oil").setup({
     columns = {
