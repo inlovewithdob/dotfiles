@@ -33,6 +33,8 @@ vim.opt.cursorline = true
 vim.opt.clipboard = "unnamedplus"
 
 vim.opt.autoread = true
+vim.opt.splitbelow = true
+vim.opt.splitright = true
 
 local external_change_stamps = {}
 
@@ -398,10 +400,6 @@ vim.keymap.set("n", "<leader>fg", function()
     end
 end, {
     desc = "Find text",
-})
-
-vim.keymap.set("n", "<leader>fb", builtin.buffers, {
-    desc = "Find buffers",
 })
 
 vim.keymap.set("n", "<leader>fr", builtin.registers, {
