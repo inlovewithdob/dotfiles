@@ -1,0 +1,20 @@
+{
+  "color": {
+    "semantic": {
+      "$type": "color",
+      "background": { "$value": "{color.palette.neutral.950}" },
+      "surface": { "$value": "{color.palette.neutral.925}" },
+      "surface_alt": { "$value": "{color.palette.neutral.900}" },
+      "border": { "$value": "{color.palette.neutral.800}" },
+      "foreground": { "$value": "{color.palette.neutral.100}" },
+      "foreground_muted": { "$value": "{color.palette.neutral.400}" },
+      "accent": { "$value": "{color.palette.cyan.500}" },
+      "accent_secondary": { "$value": "{color.palette.magenta.500}" },
+      "info": { "$value": "{color.palette.blue.500}" },
+      "success": { "$value": "{color.palette.green.500}" },
+      "warning": { "$value": "{color.palette.yellow.500}" },
+      "error": { "$value": "{color.palette.red.500}" },
+      "purple": { "$value": "{color.palette.purple.500}" }
+    }
+  }
+}

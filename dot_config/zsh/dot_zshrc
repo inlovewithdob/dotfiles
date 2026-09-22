@@ -1,0 +1,15 @@
+source "$XDG_CONFIG_HOME/theme/generated/zsh/cyberpunk-dark.zsh"
+
+autoload -Uz add-zsh-hook vcs_info
+setopt prompt_subst
+
+zstyle ':vcs_info:git:*' formats \
+    " %B%F{${THEME_COLOR_ACCENT_SECONDARY}}[%b]%f%b"
+
+function update_theme_prompt() {
+    vcs_info
+
+    PROMPT="%B%F{${THEME_COLOR_ACCENT}}%~%f%b${vcs_info_msg_0_} %B%F{${THEME_COLOR_ACCENT}}❯%f%b "
+}
+
+add-zsh-hook precmd update_theme_prompt

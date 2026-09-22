@@ -1,0 +1,11 @@
+{
+  "name": "system-theme",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "style-dictionary build --config style-dictionary.config.mjs"
+  },
+  "devDependencies": {
+    "style-dictionary": "5.5.2"
+  }
+}

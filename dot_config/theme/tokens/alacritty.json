@@ -1,0 +1,43 @@
+{
+  "color": {
+    "component": {
+      "alacritty": {
+        "$type": "color",
+        "background": { "$value": "{color.palette.neutral.975}" },
+        "foreground": { "$value": "{color.semantic.foreground}" },
+        "foreground_muted": { "$value": "{color.semantic.foreground_muted}" },
+        "surface": { "$value": "{color.semantic.surface}" },
+        "surface_alt": { "$value": "{color.semantic.surface_alt}" },
+        "border": { "$value": "{color.semantic.border}" },
+        "accent": { "$value": "{color.semantic.accent}" },
+        "accent_secondary": { "$value": "{color.semantic.accent_secondary}" },
+        "info": { "$value": "{color.semantic.info}" },
+        "success": { "$value": "{color.semantic.success}" },
+        "warning": { "$value": "{color.semantic.warning}" },
+        "error": { "$value": "{color.semantic.error}" },
+        "selection_background": { "$value": "{color.palette.cyan.700}" },
+        "selection_foreground": { "$value": "{color.semantic.foreground}" },
+        "normal": {
+          "black": { "$value": "{color.semantic.background}" },
+          "red": { "$value": "{color.semantic.error}" },
+          "green": { "$value": "{color.semantic.success}" },
+          "yellow": { "$value": "{color.semantic.warning}" },
+          "blue": { "$value": "{color.semantic.info}" },
+          "magenta": { "$value": "{color.semantic.accent_secondary}" },
+          "cyan": { "$value": "{color.semantic.accent}" },
+          "white": { "$value": "{color.semantic.foreground}" }
+        },
+        "bright": {
+          "black": { "$value": "{color.palette.neutral.700}" },
+          "red": { "$value": "{color.semantic.error}" },
+          "green": { "$value": "{color.semantic.success}" },
+          "yellow": { "$value": "{color.semantic.warning}" },
+          "blue": { "$value": "{color.semantic.info}" },
+          "magenta": { "$value": "{color.semantic.accent_secondary}" },
+          "cyan": { "$value": "{color.semantic.accent}" },
+          "white": { "$value": "{color.semantic.foreground}" }
+        }
+      }
+    }
+  }
+}
