@@ -2,6 +2,8 @@
 """Print the metrics segment for tmux's asynchronous #() status job."""
 
 from codex_stats import read_stats
+from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -36,6 +38,30 @@ def memory_percent():
         return None
 
 
+def gpu_percent():
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=utilization.gpu",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=1, check=True)
+        return max(0, min(100, int(result.stdout.splitlines()[0])))
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
+def fan_rpm():
+    # Provided by the out-of-tree legion_laptop module; hwmonN is not stable.
+    for name in Path("/sys/class/hwmon").glob("hwmon*/name"):
+        try:
+            if name.read_text().strip() != "legion_hwmon":
+                continue
+            return max(int(fan.read_text())
+                       for fan in name.parent.glob("fan*_input"))
+        except (OSError, ValueError):
+            return None
+    return None
+
+
 def render(width, pane_pid, command, colors):
     def percentage(value):
         return "--" if value is None else str(value)
@@ -50,12 +76,16 @@ def render(width, pane_pid, command, colors):
     if width >= 40:
         before = cpu_sample()
         memory = memory_percent()
+        gpu = gpu_percent()
+        fan = fan_rpm()
         # tmux runs #() asynchronously; this never blocks input or resizing.
         time.sleep(0.15)
         cpu = cpu_percent(before, cpu_sample())
         gap = " " if width >= 100 else ""
         parts.extend((f"#[fg={colors[0]}]CPU{gap}{percentage(cpu)}%",
+                      f"#[fg={colors[3]}]GPU{gap}{percentage(gpu)}%",
                       f"#[fg={colors[1]}]MEM{gap}{percentage(memory)}%",
+                      f"#[fg={colors[0]}]FAN{gap}{percentage(fan)}",
                       f"#[fg={colors[2]}]{time.strftime('%H:%M')}"))
     return ("  " if width >= 100 else " ").join(parts)
 
