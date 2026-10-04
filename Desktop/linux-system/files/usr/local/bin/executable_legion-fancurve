@@ -1,0 +1,135 @@
+#!/bin/bash
+# legion-fancurve: keep fan curve B applied through the legion_laptop module (LenovoLegionLinux).
+#
+# The EC reloads its factory curve on boot, resume, power mode change (Fn+Q) and occasionally on
+# its own, so this loop checks two marker values every INTERVAL seconds and re-applies curve B
+# when they differ. Before writing it verifies against the curve currently loaded by the EC
+# (the factory curve of the active mode) that curve B is never weaker: every threshold <= factory,
+# every speed >= factory. If not, it leaves the factory curve alone for that mode.
+#
+# Usage: legion-fancurve          run the loop (root, systemd service)
+#        legion-fancurve --status print the current state, no writes (any user)
+set -u
+INTERVAL=5
+
+# point cpu_min cpu_max gpu_min gpu_max pwm ("-" = keep the factory value of the active mode)
+# pwm -> RPM/100 = ceil(pwm * 10000 / 25500): 76=3000 89=3500 109=4300 132=5200 158=6200
+# Measured fan limit ~6250 RPM. Points 1-4, accel/decel and IC thresholds stay factory.
+# The max thresholds of the last point stay factory: what the EC does above them is unknown.
+CURVE="
+5 54 60 58 62 -
+6 56 64 58 65 76
+7 60 68 61 68 89
+8 64 72 64 72 109
+9 68 76 68 75 132
+10 72 - 71 - 158
+"
+# curve column -> hwmon attribute suffix
+ATTRS="pwm1_auto_point%s_temp_hyst pwm1_auto_point%s_temp pwm2_auto_point%s_temp_hyst pwm2_auto_point%s_temp"
+MARK_PWM=158  # pwm1_auto_point10_pwm
+MARK_TEMP=76  # pwm1_auto_point9_temp
+
+log() { echo "$*"; }
+
+find_hwmon() {
+	local n
+	for n in /sys/class/hwmon/hwmon*/name; do
+		[ "$(cat "$n" 2> /dev/null)" = legion_hwmon ] && { dirname "$n"; return 0; }
+	done
+	return 1
+}
+
+profile() { cat /sys/firmware/acpi/platform_profile 2> /dev/null || echo unknown; }
+
+is_applied() {
+	[ "$(cat "$1/pwm1_auto_point10_pwm")" = "$MARK_PWM" ] &&
+		[ "$(cat "$1/pwm1_auto_point9_temp")" = "$MARK_TEMP" ]
+}
+
+# Right after boot the EC curve reads as zeros until the EC has loaded it: not ready yet.
+curve_ready() {
+	[ "$(cat "$1/pwm1_auto_point10_pwm")" -gt 0 ] &&
+		[ "$(cat "$1/pwm1_auto_point10_temp")" -gt 0 ]
+}
+
+# Curve B must not be weaker than the curve currently in the EC.
+not_weaker() {
+	local h=$1 p cmin cmax gmin gmax pwm v a ok=0
+	while read -r p cmin cmax gmin gmax pwm; do
+		[ -z "$p" ] && continue
+		set -- $ATTRS
+		for v in "$cmin" "$cmax" "$gmin" "$gmax"; do
+			a=$(printf "$1" "$p"); shift
+			[ "$v" = "-" ] && continue
+			[ "$v" -le "$(cat "$h/$a")" ] ||
+				{ log "point $p: curve B $a=$v is above the current $(cat "$h/$a")"; ok=1; }
+		done
+		if [ "$pwm" != "-" ]; then
+			[ "$pwm" -ge "$(cat "$h/pwm1_auto_point${p}_pwm")" ] &&
+				[ "$pwm" -ge "$(cat "$h/pwm2_auto_point${p}_pwm")" ] ||
+				{ log "point $p: curve B speed is below the current one"; ok=1; }
+		fi
+	done <<< "$CURVE"
+	return $ok
+}
+
+apply() {
+	local h=$1 p cmin cmax gmin gmax pwm v a
+	# Thresholds go down: min before max, points ascending.
+	while read -r p cmin cmax gmin gmax pwm; do
+		[ -z "$p" ] && continue
+		set -- $ATTRS
+		for v in "$cmin" "$cmax" "$gmin" "$gmax"; do
+			a=$(printf "$1" "$p"); shift
+			[ "$v" = "-" ] && continue
+			echo "$v" > "$h/$a" || return 1
+		done
+	done <<< "$CURVE"
+	# Speeds go up: points descending, so speeds stay non-decreasing along the curve.
+	while read -r p cmin cmax gmin gmax pwm; do
+		[ -z "$p" ] || [ "$pwm" = "-" ] && continue
+		echo "$pwm" > "$h/pwm1_auto_point${p}_pwm" &&
+			echo "$pwm" > "$h/pwm2_auto_point${p}_pwm" || return 1
+	done <<< "$(echo "$CURVE" | sort -k1,1nr)"
+	is_applied "$h"
+}
+
+if [ "${1:-}" = "--status" ]; then
+	h=$(find_hwmon) || { echo "legion_hwmon not found"; exit 1; }
+	echo "hwmon: $h, profile: $(profile)"
+	if is_applied "$h"; then echo "curve B: applied"; else
+		echo "curve B: not applied"
+		curve_ready "$h" || { echo "EC curve reads as zeros: not loaded yet"; exit 0; }
+		not_weaker "$h" && echo "curve B is not weaker than the current curve: would apply"
+	fi
+	exit 0
+fi
+
+[ "$(id -u)" -eq 0 ] || { echo "must run as root" >&2; exit 1; }
+refused=""
+refused_until=0
+while true; do
+	if h=$(find_hwmon); then
+		prof=$(profile)
+		if is_applied "$h"; then
+			refused=""
+		elif ! curve_ready "$h"; then
+			: # EC curve not loaded yet; check again on the next cycle
+		elif [ "$refused" != "$prof" ] || [ "$SECONDS" -ge "$refused_until" ]; then
+			refused=""
+			if not_weaker "$h"; then
+				if apply "$h"; then
+					log "curve B applied (profile: $prof)"
+				else
+					log "applying curve B failed (profile: $prof)"
+				fi
+			else
+				log "curve B not applied in profile $prof: it would be weaker than the factory curve"
+				# Re-check this profile only after 5 minutes (or once the profile changes).
+				refused=$prof
+				refused_until=$((SECONDS + 300))
+			fi
+		fi
+	fi
+	sleep "$INTERVAL"
+done
