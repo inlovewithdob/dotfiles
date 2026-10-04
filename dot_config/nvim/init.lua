@@ -23,6 +23,10 @@ vim.pack.add({
     "https://github.com/nvim-lualine/lualine.nvim",
 
     "https://github.com/akinsho/bufferline.nvim",
+
+    "https://github.com/rmagatti/auto-session",
+
+    "https://github.com/christoomey/vim-tmux-navigator",
 })
 
 -- configuration --
@@ -40,85 +44,40 @@ vim.opt.autoread = true
 vim.opt.splitbelow = true
 vim.opt.splitright = true
 
-local external_change_stamps = {}
+-- Project sessions --
 
-local function get_external_change_stamp(path)
-    local stat = vim.uv.fs_stat(path)
+-- Project mode exists only for `nvim <directory>`.
+local project_root = nil
 
-    if not stat or stat.type ~= "file" then
-        return nil
-    end
+if #vim.v.argf == 1 and vim.fn.isdirectory(vim.v.argf[1]) == 1 then
+    project_root = vim.fs.normalize(vim.v.argf[1])
 
-    return table.concat({
-        stat.dev or "",
-        stat.ino or "",
-        stat.size or "",
-        stat.mtime.sec or "",
-        stat.mtime.nsec or "",
-    }, ":")
+    -- auto-session creates a new session only when cwd matches the directory.
+    vim.api.nvim_set_current_dir(project_root)
 end
 
-local function remember_external_change_stamp(buf)
-    if not vim.api.nvim_buf_is_valid(buf)
-        or vim.bo[buf].buftype ~= ""
-    then
-        return
-    end
+-- Terminal buffers are not restored.
+vim.opt.sessionoptions:remove("terminal")
 
-    local path = vim.api.nvim_buf_get_name(buf)
+require("auto-session").setup({
+    enabled = project_root ~= nil,
+})
 
-    if path == "" then
-        return
-    end
-
-    external_change_stamps[buf] =
-        get_external_change_stamp(path)
-end
-
+-- Reload files changed on disk (e.g. by an agent). Neovim checks files only
+-- on events, so poll :checktime once a second; with 'autoread' it reloads
+-- every buffer without unsaved changes.
 local external_change_timer = vim.uv.new_timer()
 
 external_change_timer:start(
     1000,
     1000,
     vim.schedule_wrap(function()
-        local buf = vim.api.nvim_get_current_buf()
-
-        if not vim.api.nvim_buf_is_valid(buf)
-            or vim.bo[buf].buftype ~= ""
-            or vim.api.nvim_buf_get_name(buf) == ""
-        then
+        -- Only in Normal mode; otherwise retry on the next tick.
+        if vim.api.nvim_get_mode().mode ~= "n" then
             return
         end
 
-        local path = vim.api.nvim_buf_get_name(buf)
-        local current_stamp = get_external_change_stamp(path)
-        local previous_stamp = external_change_stamps[buf]
-
-        if not current_stamp then
-            return
-        end
-
-        if not previous_stamp then
-            external_change_stamps[buf] = current_stamp
-            return
-        end
-
-        if current_stamp == previous_stamp
-            or vim.bo[buf].modified
-        then
-            return
-        end
-
-        local view = vim.fn.winsaveview()
-        local ok = pcall(
-            vim.cmd,
-            "silent keepjumps keepalt edit!"
-        )
-
-        if ok then
-            remember_external_change_stamp(buf)
-            vim.fn.winrestview(view)
-        end
+        pcall(vim.cmd, "checktime")
     end)
 )
 
@@ -127,23 +86,40 @@ local external_change_group = vim.api.nvim_create_augroup(
     { clear = true }
 )
 
-vim.api.nvim_create_autocmd({
-    "BufReadPost",
-    "BufWritePost",
-}, {
+-- A deleted file is reported by every check, so notify about it once.
+local deleted_notified = {}
+
+-- Replaces the blocking prompt for changes that 'autoread' does not handle.
+vim.api.nvim_create_autocmd("FileChangedShell", {
     group = external_change_group,
     callback = function(event)
-        remember_external_change_stamp(event.buf)
+        local name = vim.fn.fnamemodify(event.file, ":~:.")
+        local reason = vim.v.fcs_reason
+
+        if reason ~= "deleted" then
+            deleted_notified[event.buf] = nil
+        end
+
+        if reason == "conflict" then
+            vim.notify(
+                name .. " changed on disk; unsaved changes kept (:e! loads disk version)",
+                vim.log.levels.WARN
+            )
+        elseif reason == "deleted" then
+            if not deleted_notified[event.buf] then
+                deleted_notified[event.buf] = true
+                vim.notify(name .. " was deleted on disk.", vim.log.levels.WARN)
+            end
+        elseif reason == "changed" then
+            vim.v.fcs_choice = "reload"
+        end
     end,
 })
 
-vim.api.nvim_create_autocmd({
-    "BufDelete",
-    "BufWipeout",
-}, {
+vim.api.nvim_create_autocmd({ "BufReadPost", "BufWritePost", "BufWipeout" }, {
     group = external_change_group,
     callback = function(event)
-        external_change_stamps[event.buf] = nil
+        deleted_notified[event.buf] = nil
     end,
 })
 
@@ -209,7 +185,7 @@ require("oil").setup({
     },
 
     view_options = {
-        show_hidden = false,
+        show_hidden = true,
 
         is_hidden_file = function(name, bufnr)
             if name == ".." then
@@ -226,6 +202,13 @@ require("oil").setup({
             { "type", "asc" },
             { "name", "asc" },
         },
+    },
+
+    -- Same size and border as the default Telescope window.
+    float = {
+        max_width = 0.8,
+        max_height = 0.9,
+        border = "rounded",
     },
 })
 
@@ -289,64 +272,16 @@ vim.api.nvim_create_autocmd("BufWritePre", {
     end,
 })
 
-vim.api.nvim_create_autocmd("BufWritePre", {
-    group = group,
-    pattern = "*.go",
-
-    callback = function(args)
-        local client = vim.lsp.get_clients({
-            bufnr = args.buf,
-            name = "gopls",
-        })[1]
-
-        if not client then
-            return
-        end
-
-        if not client:supports_method("textDocument/codeAction") then
-            return
-        end
-
-        local params = vim.lsp.util.make_range_params(
-            0,
-            client.offset_encoding
-        )
-
-        params.context = {
-            only = { "source.organizeImports" },
-            diagnostics = {},
-        }
-
-        local response, err = client:request_sync(
-            "textDocument/codeAction",
-            params,
-            3000,
-            args.buf
-        )
-
-        if err then
-            vim.notify(
-                "gopls organize imports failed: " .. err,
-                vim.log.levels.WARN
-            )
-            return
-        end
-
-        for _, action in ipairs((response and response.result) or {}) do
-            if action.edit then
-                vim.lsp.util.apply_workspace_edit(
-                    action.edit,
-                    client.offset_encoding
-                )
-            end
-        end
-    end,
-})
-
 -- Hotkeys --
 
 vim.keymap.set("n", "-", "<CMD>Oil<CR>", {
     desc = "Open parent directory",
+})
+
+vim.keymap.set("n", "<C-w>t", function()
+    require("oil").open_float(vim.fn.getcwd())
+end, {
+    desc = "Open project root in floating Oil",
 })
 
 local builtin = require("telescope.builtin")
@@ -361,20 +296,183 @@ local function launch_target()
     return args[1]
 end
 
+local telescope_actions = require("telescope.actions")
+local telescope_state = require("telescope.actions.state")
+
+-- Create the file typed in the prompt (with missing directories) and open it.
+-- An existing file is opened as is.
+local function create_prompt_file(prompt_bufnr, base)
+    local input = vim.trim(telescope_state.get_current_line())
+
+    if input == "" then
+        return
+    end
+
+    local path = vim.fs.normalize(input)
+
+    if not vim.startswith(path, "/") then
+        path = vim.fs.normalize(vim.fs.joinpath(base, path))
+    end
+
+    if vim.endswith(input, "/") or vim.fn.isdirectory(path) == 1 then
+        vim.notify("Not a file path: " .. input, vim.log.levels.WARN)
+        return
+    end
+
+    if not vim.uv.fs_stat(path) then
+        local ok = pcall(vim.fn.mkdir, vim.fs.dirname(path), "p")
+            and pcall(vim.fn.writefile, {}, path)
+
+        if not ok or not vim.uv.fs_stat(path) then
+            vim.notify("Could not create " .. path, vim.log.levels.ERROR)
+            return
+        end
+    end
+
+    telescope_actions.close(prompt_bufnr)
+    vim.cmd("edit " .. vim.fn.fnameescape(path))
+end
+
+-- Files for path completion: the same set as the search (.gitignore respected),
+-- including hidden ones, which are offered only for a prefix starting with a dot.
+local function list_project_files(base)
+    local ok, result = pcall(function()
+        return vim.system(
+            { "rg", "--files", "--hidden", "--glob", "!.git", "--color", "never" },
+            { cwd = base, text = true }
+        ):wait()
+    end)
+
+    -- rg exits with 1 when there are no files.
+    if not ok or result.code > 1 then
+        return nil
+    end
+
+    return vim.split(result.stdout, "\n", { trimempty = true })
+end
+
+-- Names directly inside `dir` that start with `prefix`; directories end with "/".
+local function path_candidates(files, dir, prefix)
+    local seen = {}
+    local dirs = {}
+    local names = {}
+    local show_hidden = vim.startswith(prefix, ".")
+
+    for _, file in ipairs(files) do
+        if vim.startswith(file, dir) then
+            local name, slash = file:sub(#dir + 1):match("^([^/]+)(/?)")
+            local entry = name .. slash
+
+            if vim.startswith(name, prefix)
+                and (show_hidden or not vim.startswith(name, "."))
+                and not seen[entry]
+            then
+                seen[entry] = true
+                table.insert(slash == "/" and dirs or names, entry)
+            end
+        end
+    end
+
+    table.sort(dirs)
+    table.sort(names)
+
+    return vim.list_extend(dirs, names)
+end
+
+local function find_or_create_files(opts)
+    opts = opts or {}
+
+    local base = opts.cwd or vim.fn.getcwd()
+
+    opts.attach_mappings = function(prompt_bufnr, map)
+        -- Enter with no matches creates the typed file.
+        telescope_actions.select_default:replace_if(function()
+            return telescope_state.get_selected_entry() == nil
+        end, function()
+            create_prompt_file(prompt_bufnr, base)
+        end)
+
+        -- Shift+Enter creates the typed file even when there are matches.
+        -- Alacritty sends Shift+Enter as ESC + Enter, which Nvim reads as <M-CR>.
+        for _, lhs in ipairs({ "<S-CR>", "<M-CR>" }) do
+            map({ "i", "n" }, lhs, function()
+                create_prompt_file(prompt_bufnr, base)
+            end, {
+                desc = "Create typed file",
+            })
+        end
+
+        -- Tab / Shift+Tab complete the last path segment from project
+        -- files and directories, cycling through the candidates.
+        local files
+        local cycle
+
+        local function complete_path(step)
+            local line = telescope_state.get_current_line()
+
+            if not cycle
+                or cycle.text ~= line
+                or #cycle.candidates == 1
+            then
+                files = files or list_project_files(base)
+
+                if not files then
+                    vim.notify("Could not list project files", vim.log.levels.ERROR)
+                    return
+                end
+
+                local dir = line:match("^(.*/)") or ""
+                local candidates = path_candidates(files, dir, line:sub(#dir + 1))
+
+                if #candidates == 0 then
+                    return
+                end
+
+                cycle = {
+                    stem = dir,
+                    candidates = candidates,
+                    index = step > 0 and 0 or #candidates + 1,
+                }
+            end
+
+            cycle.index = (cycle.index + step - 1) % #cycle.candidates + 1
+            cycle.text = cycle.stem .. cycle.candidates[cycle.index]
+
+            telescope_state.get_current_picker(prompt_bufnr):set_prompt(cycle.text)
+        end
+
+        map({ "i", "n" }, "<Tab>", function()
+            complete_path(1)
+        end, {
+            desc = "Complete path",
+        })
+
+        map({ "i", "n" }, "<S-Tab>", function()
+            complete_path(-1)
+        end, {
+            desc = "Complete path (previous)",
+        })
+
+        return true
+    end
+
+    builtin.find_files(opts)
+end
+
 vim.keymap.set("n", "<leader>ff", function()
     local target = launch_target()
 
     if not target then
-        builtin.find_files()
+        find_or_create_files()
         return
     end
 
     if vim.fn.isdirectory(target) == 1 then
-        builtin.find_files({
+        find_or_create_files({
             cwd = target,
         })
     else
-        builtin.find_files({
+        find_or_create_files({
             search_dirs = { target },
         })
     end
@@ -411,20 +509,75 @@ vim.keymap.set("n", "<leader>ti", "<cmd>InspectTree<CR>", {
     desc = "Inspect Tree-sitter tree",
 })
 
-local function open_project_oil_split(split_command)
-    local root = require("project_state").get_root()
+for index = 1, 9 do
+    vim.keymap.set("n", "<leader>" .. index, "<cmd>BufferLineGoToBuffer " .. index .. "<CR>", {
+        desc = "Go to buffer " .. index,
+    })
+end
 
-    vim.cmd(split_command)
+-- Close the current tab: its windows show a neighbouring tab,
+-- or Oil in cwd when it was the last one.
+local function close_current_tab()
+    local buf = vim.api.nvim_get_current_buf()
 
-    if not root
-        or vim.fn.isdirectory(
-            vim.fs.joinpath(root, ".nvim")
-        ) ~= 1
-    then
+    if not vim.bo[buf].buflisted then
         return
     end
 
-    vim.cmd("Oil " .. vim.fn.fnameescape(root))
+    if vim.bo[buf].modified then
+        local choice = vim.fn.confirm(
+            string.format("Save changes to %q?", vim.fn.bufname(buf)),
+            "&Yes\n&No\n&Cancel"
+        )
+
+        if choice == 1 then
+            local ok = pcall(vim.cmd, "write")
+
+            if not ok or vim.bo[buf].modified then
+                vim.notify("Could not save the buffer", vim.log.levels.ERROR)
+                return
+            end
+        elseif choice ~= 2 then
+            return
+        end
+    end
+
+    local elements = require("bufferline").get_elements().elements
+    local neighbour
+
+    for index, element in ipairs(elements) do
+        if element.id == buf then
+            local other = elements[index + 1] or elements[index - 1]
+            neighbour = other and other.id
+            break
+        end
+    end
+
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+        if neighbour then
+            vim.api.nvim_win_set_buf(win, neighbour)
+        else
+            vim.api.nvim_win_call(win, function()
+                vim.cmd("Oil " .. vim.fn.fnameescape(vim.fn.getcwd()))
+            end)
+        end
+    end
+
+    vim.cmd("bdelete! " .. buf)
+end
+
+vim.keymap.set("n", "<leader>x", close_current_tab, {
+    desc = "Close tab",
+})
+
+local function open_project_oil_split(split_command)
+    vim.cmd(split_command)
+
+    if not project_root then
+        return
+    end
+
+    vim.cmd("Oil " .. vim.fn.fnameescape(project_root))
 end
 
 local function run_split_command(split_command, args)
@@ -488,14 +641,8 @@ local function close_floats()
     return closed
 end
 
-vim.keymap.set("n", "<Esc>", function()
-    if close_floats() then
-        return
-    end
-
-    vim.cmd("quit")
-end, {
-    desc = "Close popup or window",
+vim.keymap.set("n", "<Esc>", close_floats, {
+    desc = "Close popups",
 })
 
 vim.keymap.set("n", [[\q<CR>]], "<cmd>qa<CR>", {
@@ -537,8 +684,6 @@ vim.keymap.set("i", "<C-y>", "<C-o><C-r>", {
 
 local terminal_buf = nil
 local terminal_win = nil
-local pending_terminal_state = nil
-local terminal_last_cwd = nil
 
 local function find_terminal_window()
   if not terminal_buf or not vim.api.nvim_buf_is_valid(terminal_buf) then
@@ -570,60 +715,9 @@ local function terminal_job_is_running()
   return ok and statuses[1] == -1
 end
 
-local function terminal_cwd()
-  if not terminal_job_is_running() then
-    return nil
-  end
-
-  local job = vim.b[terminal_buf].terminal_job_id
-  local ok, process = pcall(vim.fn.jobpid, job)
-
-  if not ok or type(process) ~= "number" or process <= 0 then
-    return nil
-  end
-
-  local cwd = vim.uv.fs_readlink("/proc/" .. process .. "/cwd")
-
-  if not cwd then
-    return nil
-  end
-
-  local root = require("project_state").get_root()
-
-  if not root then
-    return nil
-  end
-
-  return vim.fs.relpath(root, vim.fs.normalize(cwd))
-end
-
-local function resolve_terminal_cwd(relative)
-  local root = require("project_state").get_root()
-
-  if not root or type(relative) ~= "string" then
-    return root
-  end
-
-  local absolute = vim.fs.normalize(vim.fs.joinpath(root, relative))
-
-  if not vim.fs.relpath(root, absolute)
-      or vim.fn.isdirectory(absolute) ~= 1
-  then
-    return root
-  end
-
-  return absolute
-end
-
-local function open_terminal(options, use_current_window)
-  options = options or {}
-
-  if use_current_window then
-    terminal_win = vim.api.nvim_get_current_win()
-  else
-    vim.cmd("botright split")
-    terminal_win = vim.api.nvim_get_current_win()
-  end
+local function open_terminal()
+  vim.cmd("botright split")
+  terminal_win = vim.api.nvim_get_current_win()
 
   if terminal_job_is_running() then
     vim.api.nvim_win_set_buf(terminal_win, terminal_buf)
@@ -632,58 +726,14 @@ local function open_terminal(options, use_current_window)
       pcall(vim.api.nvim_buf_delete, terminal_buf, { force = true })
     end
 
-    local cwd = resolve_terminal_cwd(options.cwd)
-
-    terminal_last_cwd = options.cwd or "."
-
     vim.cmd("enew")
 
-    local command = { vim.o.shell }
-    local output_file
-
-    if type(options.output) == "table" and #options.output > 0 then
-      local lines = {}
-
-      for _, line in ipairs(options.output) do
-        if type(line) == "string" then
-          table.insert(lines, line)
-        end
-      end
-
-      if #lines > 0 then
-        output_file = vim.fn.tempname()
-
-        local ok_write = pcall(
-          vim.fn.writefile,
-          lines,
-          output_file
-        )
-
-        if ok_write then
-          command = {
-            "/bin/sh",
-            "-c",
-            [[cat -- "$1"; rm -f -- "$1"; exec "$2"]],
-            "nvim-terminal-restore",
-            output_file,
-            vim.o.shell,
-          }
-        else
-          output_file = nil
-        end
-      end
-    end
-
-    local job = vim.fn.jobstart(command, {
+    local job = vim.fn.jobstart({ vim.o.shell }, {
       term = true,
-      cwd = cwd,
+      cwd = project_root,
     })
 
     if job <= 0 then
-      if output_file then
-        vim.fn.delete(output_file)
-      end
-
       vim.notify(
         "Could not start terminal",
         vim.log.levels.ERROR
@@ -691,11 +741,39 @@ local function open_terminal(options, use_current_window)
     end
 
     terminal_buf = vim.api.nvim_get_current_buf()
+
+    -- Keep the terminal out of bufferline, :ls and ]b/[b.
+    vim.bo[terminal_buf].buflisted = false
   end
 
-  if not use_current_window then
-    vim.cmd("startinsert")
+  vim.cmd("startinsert")
+end
+
+-- The last non-floating window of the last tab page cannot be hidden.
+local function is_last_window(win)
+  if vim.fn.tabpagenr("$") > 1 then
+    return false
   end
+
+  for _, other in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if other ~= win and vim.api.nvim_win_get_config(other).relative == "" then
+      return false
+    end
+  end
+
+  return true
+end
+
+local function last_used_listed_buffer()
+  local last
+
+  for _, info in ipairs(vim.fn.getbufinfo({ buflisted = 1 })) do
+    if not last or info.lastused > last.lastused then
+      last = info
+    end
+  end
+
+  return last and last.bufnr
 end
 
 local function toggle_terminal()
@@ -703,77 +781,26 @@ local function toggle_terminal()
   terminal_win = find_terminal_window()
 
   if terminal_win then
-    vim.api.nvim_win_hide(terminal_win)
+    if is_last_window(terminal_win) then
+      -- Show the last used tab (or Oil in cwd) instead; the terminal keeps running.
+      local buf = last_used_listed_buffer()
+
+      if buf then
+        vim.api.nvim_win_set_buf(terminal_win, buf)
+      else
+        vim.api.nvim_win_call(terminal_win, function()
+          vim.cmd("Oil " .. vim.fn.fnameescape(vim.fn.getcwd()))
+        end)
+      end
+    else
+      vim.api.nvim_win_hide(terminal_win)
+    end
+
     terminal_win = nil
     return
   end
 
-  local options = pending_terminal_state or {}
-  pending_terminal_state = nil
-  open_terminal(options, false)
-end
-
-local function terminal_output()
-  if not terminal_buf or not vim.api.nvim_buf_is_valid(terminal_buf) then
-    return {}
-  end
-
-  local lines = vim.api.nvim_buf_get_lines(
-    terminal_buf,
-    0,
-    -1,
-    false
-  )
-
-  -- Empty screen rows at the bottom are layout, not terminal output.
-  while #lines > 0 and lines[#lines] == "" do
-    table.remove(lines)
-  end
-
-  return lines
-end
-
-local function save_terminal_state()
-  if not terminal_buf or not vim.api.nvim_buf_is_valid(terminal_buf) then
-    if pending_terminal_state then
-      return {
-        cwd = pending_terminal_state.cwd,
-        output = pending_terminal_state.output,
-      }
-    end
-
-    return nil
-  end
-
-  terminal_last_cwd = terminal_cwd() or terminal_last_cwd or "."
-
-  return {
-    cwd = terminal_last_cwd,
-    output = terminal_output(),
-  }
-end
-
-local function restore_terminal_state(state)
-  if type(state) ~= "table" then
-    return
-  end
-
-  pending_terminal_state = {
-    cwd = state.cwd,
-    output = type(state.output) == "table" and state.output or {},
-  }
-end
-
-local function is_terminal_buffer(buf)
-  return terminal_buf == buf
-      and vim.api.nvim_buf_is_valid(buf)
-end
-
-local function restore_terminal_window()
-  local options = pending_terminal_state or {}
-
-  pending_terminal_state = nil
-  open_terminal(options, true)
+  open_terminal()
 end
 
 vim.api.nvim_create_user_command("ToggleTerminal", toggle_terminal, {})
@@ -793,14 +820,3 @@ vim.keymap.set(
   [[<C-\><C-n><cmd>ToggleTerminal<CR>]],
   { desc = "Toggle terminal" }
 )
-
--- My plugins --
-
-require("project_state").setup({
-  terminal = {
-    save = save_terminal_state,
-    restore = restore_terminal_state,
-    is_buffer = is_terminal_buffer,
-    open_window = restore_terminal_window,
-  },
-})

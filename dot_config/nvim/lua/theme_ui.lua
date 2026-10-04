@@ -184,7 +184,7 @@ local function setup_bufferline(colors)
     require("bufferline").setup({
         options = {
             mode = "buffers",
-            numbers = "none",
+            numbers = "ordinal",
             diagnostics = "nvim_lsp",
             diagnostics_indicator = diagnostics_indicator,
             separator_style = "thin",
