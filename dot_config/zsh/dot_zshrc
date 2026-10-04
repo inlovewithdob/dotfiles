@@ -13,3 +13,5 @@ function update_theme_prompt() {
 }
 
 add-zsh-hook precmd update_theme_prompt
+
+eval "$(zoxide init zsh)"
