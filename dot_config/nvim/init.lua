@@ -27,6 +27,23 @@ vim.pack.add({
     "https://github.com/rmagatti/auto-session",
 
     "https://github.com/christoomey/vim-tmux-navigator",
+
+    "https://github.com/mfussenegger/nvim-dap",
+
+    "https://github.com/leoluz/nvim-dap-go",
+
+    "https://github.com/igorlfs/nvim-dap-view",
+
+    "https://github.com/nvim-neotest/nvim-nio",
+
+    "https://github.com/nvim-neotest/neotest",
+
+    {
+        src = "https://github.com/fredrikaverpil/neotest-golang",
+        version = vim.version.range("*"),
+    },
+
+    "https://github.com/folke/trouble.nvim",
 })
 
 -- configuration --
@@ -142,7 +159,38 @@ dofile(vim.fn.expand(
 
 require("telescope").setup({})
 
-require("gitsigns").setup()
+require("gitsigns").setup({
+    -- Hunk keymaps exist only in buffers tracked by git.
+    on_attach = function(bufnr)
+        local gitsigns = require("gitsigns")
+
+        local function map(lhs, rhs, desc)
+            vim.keymap.set("n", lhs, rhs, {
+                buffer = bufnr,
+                desc = desc,
+            })
+        end
+
+        map("]h", function()
+            gitsigns.nav_hunk("next")
+        end, "Git: next hunk")
+
+        map("[h", function()
+            gitsigns.nav_hunk("prev")
+        end, "Git: previous hunk")
+
+        map("<leader>hp", gitsigns.preview_hunk, "Git: preview hunk")
+        map("<leader>hs", gitsigns.stage_hunk, "Git: stage / unstage hunk")
+        map("<leader>hr", gitsigns.reset_hunk, "Git: reset hunk")
+        map("<leader>hS", gitsigns.stage_buffer, "Git: stage file")
+
+        map("<leader>hb", function()
+            gitsigns.blame_line({ full = true })
+        end, "Git: blame line")
+
+        map("<leader>hd", gitsigns.diffthis, "Git: diff file against index")
+    end,
+})
 
 require("blink.cmp").setup({
     keymap = {
@@ -158,20 +206,101 @@ vim.lsp.config("*", {
     capabilities = require("blink.cmp").get_lsp_capabilities(),
 })
 
-vim.lsp.enable("gopls")
+-- Make lua_ls aware of the Neovim API (recommended setup from nvim-lspconfig),
+-- unless the project has its own .luarc.json.
+vim.lsp.config("lua_ls", {
+    on_init = function(client)
+        if client.workspace_folders then
+            local path = client.workspace_folders[1].name
+
+            if path ~= vim.fn.stdpath("config")
+                and (vim.uv.fs_stat(path .. "/.luarc.json")
+                    or vim.uv.fs_stat(path .. "/.luarc.jsonc"))
+            then
+                return
+            end
+        end
+
+        client.config.settings.Lua = vim.tbl_deep_extend("force", client.config.settings.Lua, {
+            runtime = {
+                version = "LuaJIT",
+                path = {
+                    "lua/?.lua",
+                    "lua/?/init.lua",
+                },
+            },
+            workspace = {
+                checkThirdParty = false,
+                library = {
+                    vim.env.VIMRUNTIME,
+                },
+            },
+        })
+    end,
+    settings = {
+        Lua = {},
+    },
+})
+
+-- pyright (1.1.412 with Nvim 0.12.5) answers pull diagnostics with empty results
+-- until the first edit; without the pull capability it pushes them on open.
+vim.lsp.config("pyright", {
+    capabilities = {
+        textDocument = {
+            diagnostic = vim.NIL,
+        },
+    },
+})
+
+vim.lsp.enable({
+    "gopls",
+    "lua_ls",
+    "bashls",
+    "pyright",
+    "ruff",
+    "taplo",
+    "yamlls",
+    "jsonls",
+    "marksman",
+    "ts_ls",
+    "clangd",
+})
 
 require("nvim-treesitter").setup({})
 
 vim.api.nvim_create_autocmd("FileType", {
-    pattern = { "go" },
+    pattern = {
+        "go",
+        "lua",
+        "sh",
+        "bash",
+        "python",
+        "toml",
+        "yaml",
+        "json",
+        "markdown",
+        "javascript",
+        "c",
+    },
     callback = function()
         vim.treesitter.start()
     end,
 })
 
+-- Only Go is formatted on save; the rest only by \cf.
 require("conform").setup({
     formatters_by_ft = {
         go = { "gofmt" },
+        lua = { "stylua" },
+        sh = { "shfmt" },
+        bash = { "shfmt" },
+        python = { "ruff_format" },
+        toml = { "taplo" },
+        json = { "prettier" },
+        yaml = { "prettier" },
+        markdown = { "prettier" },
+        javascript = { "prettier" },
+        c = { "clang_format" },
     },
 })
 
@@ -216,60 +345,225 @@ local group = vim.api.nvim_create_augroup("GoSavePipeline", {
     clear = true,
 })
 
+-- Organize imports through gopls, then format through Conform.
+-- Runs before saving a .go file and by \cf.
+local function format_go_buffer(bufnr)
+    local client = vim.lsp.get_clients({
+        bufnr = bufnr,
+        name = "gopls",
+    })[1]
+
+    -- 1. Organize imports through gopls
+    if client and client:supports_method("textDocument/codeAction") then
+        local params = vim.lsp.util.make_range_params(
+            0,
+            client.offset_encoding
+        )
+
+        params.context = {
+            only = { "source.organizeImports" },
+            diagnostics = {},
+        }
+
+        local response, err = client:request_sync(
+            "textDocument/codeAction",
+            params,
+            3000,
+            bufnr
+        )
+
+        if err then
+            vim.notify(
+                "gopls organize imports failed: " .. err,
+                vim.log.levels.WARN
+            )
+        else
+            for _, action in ipairs((response and response.result) or {}) do
+                if action.edit then
+                    vim.lsp.util.apply_workspace_edit(
+                        action.edit,
+                        client.offset_encoding
+                    )
+                end
+            end
+        end
+    end
+
+    -- 2. Format through Conform
+    require("conform").format({
+        bufnr = bufnr,
+        async = false,
+        timeout_ms = 3000,
+        lsp_format = "never",
+    })
+end
+
 vim.api.nvim_create_autocmd("BufWritePre", {
     group = group,
     pattern = "*.go",
 
     callback = function(args)
-        local client = vim.lsp.get_clients({
-            bufnr = args.buf,
-            name = "gopls",
-        })[1]
-
-        -- 1. Organize imports through gopls
-        if client and client:supports_method("textDocument/codeAction") then
-            local params = vim.lsp.util.make_range_params(
-                0,
-                client.offset_encoding
-            )
-
-            params.context = {
-                only = { "source.organizeImports" },
-                diagnostics = {},
-            }
-
-            local response, err = client:request_sync(
-                "textDocument/codeAction",
-                params,
-                3000,
-                args.buf
-            )
-
-            if err then
-                vim.notify(
-                    "gopls organize imports failed: " .. err,
-                    vim.log.levels.WARN
-                )
-            else
-                for _, action in ipairs((response and response.result) or {}) do
-                    if action.edit then
-                        vim.lsp.util.apply_workspace_edit(
-                            action.edit,
-                            client.offset_encoding
-                        )
-                    end
-                end
-            end
-        end
-
-        -- 2. Format through Conform
-        require("conform").format({
-            bufnr = args.buf,
-            async = false,
-            timeout_ms = 3000,
-            lsp_format = "never",
-        })
+        format_go_buffer(args.buf)
     end,
+})
+
+-- Conform stays silent when no formatter is configured for the filetype.
+local function format_with_conform()
+    if #require("conform").list_formatters(0) == 0 then
+        local filetype = vim.bo.filetype ~= "" and vim.bo.filetype or "this buffer"
+
+        vim.notify("No formatter for " .. filetype, vim.log.levels.WARN)
+        return
+    end
+
+    require("conform").format({
+        async = false,
+        timeout_ms = 3000,
+        lsp_format = "never",
+    })
+end
+
+-- Format without saving: the whole file (for Go, the same as on save)
+-- or, in Visual mode, only the selection.
+vim.keymap.set("n", "<leader>cf", function()
+    if vim.bo.filetype == "go" then
+        format_go_buffer(vim.api.nvim_get_current_buf())
+    else
+        format_with_conform()
+    end
+end, {
+    desc = "Format file",
+})
+
+vim.keymap.set("x", "<leader>cf", format_with_conform, {
+    desc = "Format selection",
+})
+
+-- Debugging --
+
+local dap = require("dap")
+
+-- Go configurations for delve (`dlv` must be installed).
+require("dap-go").setup()
+
+require("dap-view").setup({
+    -- Open the panel when a session starts and keep it after the end:
+    -- delve sends the program's output to the REPL section.
+    auto_toggle = "open",
+
+    -- Show variable values inline in the code.
+    virtual_text = {
+        enabled = true,
+
+        -- Keep long values (e.g. structs) on one short line.
+        format = function(variable)
+            local value = variable.value:gsub("%s+", " ")
+
+            if vim.fn.strchars(value) > 40 then
+                value = vim.fn.strcharpart(value, 0, 40) .. "…"
+            end
+
+            return " " .. value
+        end,
+    },
+})
+
+vim.keymap.set("n", "<F5>", dap.continue, {
+    desc = "Debug: start / continue",
+})
+
+-- Shift+F5 arrives as <S-F5> or, in some terminals, as <F17>.
+for _, lhs in ipairs({ "<S-F5>", "<F17>" }) do
+    vim.keymap.set("n", lhs, dap.terminate, {
+        desc = "Debug: stop",
+    })
+end
+
+vim.keymap.set("n", "<F9>", dap.toggle_breakpoint, {
+    desc = "Debug: toggle breakpoint",
+})
+
+vim.keymap.set("n", "<F10>", dap.step_over, {
+    desc = "Debug: step over",
+})
+
+vim.keymap.set("n", "<F11>", dap.step_into, {
+    desc = "Debug: step into",
+})
+
+vim.keymap.set("n", "<F12>", dap.step_out, {
+    desc = "Debug: step out",
+})
+
+vim.keymap.set("n", "<leader>dv", "<cmd>DapViewToggle<CR>", {
+    desc = "Debug: toggle panel",
+})
+
+vim.keymap.set("n", "<leader>dt", function()
+    require("dap-go").debug_test()
+end, {
+    desc = "Debug: test under cursor",
+})
+
+-- Tests --
+
+local neotest = require("neotest")
+
+neotest.setup({
+    adapters = {
+        -- Default runner: `go test -json` (gotestsum is not installed).
+        require("neotest-golang")({}),
+    },
+})
+
+vim.keymap.set("n", "<leader>tt", function()
+    neotest.run.run()
+end, {
+    desc = "Test: nearest",
+})
+
+vim.keymap.set("n", "<leader>tf", function()
+    neotest.run.run(vim.fn.expand("%"))
+end, {
+    desc = "Test: file",
+})
+
+vim.keymap.set("n", "<leader>ta", function()
+    neotest.run.run(vim.fn.getcwd())
+end, {
+    desc = "Test: project",
+})
+
+vim.keymap.set("n", "<leader>tl", function()
+    neotest.run.run_last()
+end, {
+    desc = "Test: repeat last run",
+})
+
+vim.keymap.set("n", "<leader>ts", function()
+    neotest.summary.toggle()
+end, {
+    desc = "Test: toggle summary",
+})
+
+vim.keymap.set("n", "<leader>to", function()
+    neotest.output.open({ enter = true })
+end, {
+    desc = "Test: output of nearest",
+})
+
+vim.keymap.set("n", "<leader>tx", function()
+    neotest.run.stop()
+end, {
+    desc = "Test: stop",
+})
+
+-- Project diagnostics --
+
+require("trouble").setup({})
+
+vim.keymap.set("n", "<leader>e", "<cmd>Trouble diagnostics toggle<CR>", {
+    desc = "Toggle project diagnostics",
 })
 
 -- Hotkeys --
@@ -820,3 +1114,43 @@ vim.keymap.set(
   [[<C-\><C-n><cmd>ToggleTerminal<CR>]],
   { desc = "Toggle terminal" }
 )
+
+-- Lazygit in a floating window (same size as Telescope); closes when lazygit exits.
+local function open_lazygit()
+  if vim.fn.executable("lazygit") ~= 1 then
+    vim.notify("lazygit is not installed", vim.log.levels.ERROR)
+    return
+  end
+
+  local width = math.floor(vim.o.columns * 0.8)
+  local height = math.floor(vim.o.lines * 0.9)
+  local buf = vim.api.nvim_create_buf(false, true)
+  local win = vim.api.nvim_open_win(buf, true, {
+    relative = "editor",
+    width = width,
+    height = height,
+    row = math.floor((vim.o.lines - height) / 2),
+    col = math.floor((vim.o.columns - width) / 2),
+    border = "rounded",
+  })
+
+  vim.fn.jobstart({ "lazygit" }, {
+    term = true,
+    cwd = vim.fn.getcwd(),
+    on_exit = function()
+      if vim.api.nvim_win_is_valid(win) then
+        vim.api.nvim_win_close(win, true)
+      end
+
+      if vim.api.nvim_buf_is_valid(buf) then
+        vim.api.nvim_buf_delete(buf, { force = true })
+      end
+    end,
+  })
+
+  vim.cmd("startinsert")
+end
+
+vim.keymap.set("n", "<leader>gg", open_lazygit, {
+  desc = "Git: lazygit",
+})
