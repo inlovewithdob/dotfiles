@@ -15,6 +15,12 @@ export VISUAL="nvim"
 # ---------- GPG ----------
 # export GPG_TTY=$(tty)
 
+
+# ---------- SSH agent ----------
+# Use the systemd user ssh-agent (ssh-agent.socket)
+export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/ssh-agent.socket"
+
+
 # ---------- PATH ----------
 # Personal binaries/scripts
 export PATH="$HOME/.local/bin:$PATH"

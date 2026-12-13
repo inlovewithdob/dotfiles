@@ -15,3 +15,6 @@ function update_theme_prompt() {
 add-zsh-hook precmd update_theme_prompt
 
 eval "$(zoxide init zsh)"
+
+## DOCKERs
+py383() { docker run --rm -i $([ -t 0 ] && echo -t) --user "$(id -u):$(id -g)" -v "$PWD":/app local/python:3.8.3 python "$@"; }
