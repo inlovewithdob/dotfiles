@@ -76,8 +76,17 @@ end
 -- Terminal buffers are not restored.
 vim.opt.sessionoptions:remove("terminal")
 
+-- Plain `nvim` also uses the session of the current directory,
+-- except in the home and root directories.
+local session_enabled = project_root ~= nil
+
+if #vim.v.argf == 0 then
+    local cwd = vim.fs.normalize(vim.fn.getcwd())
+    session_enabled = cwd ~= vim.fs.normalize("~") and cwd ~= "/"
+end
+
 require("auto-session").setup({
-    enabled = project_root ~= nil,
+    enabled = session_enabled,
 })
 
 -- Reload files changed on disk (e.g. by an agent). Neovim checks files only
