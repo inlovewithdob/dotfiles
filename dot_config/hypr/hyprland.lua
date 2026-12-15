@@ -20,7 +20,7 @@ hl.monitor({
     output   = "eDP-1",
     mode     = "highrr",
     position = "auto",
-    scale    = "auto",
+    scale    = 1.333333, -- 1920x1200 logical; 1.5 is not a clean divisor of 2560x1600
 })
 
 
@@ -43,6 +43,9 @@ local menu = "rofi -show drun"
 hl.on("hyprland.start", function ()
     hl.exec_cmd("systemctl --user start hyprpolkitagent")
     hl.exec_cmd("systemctl --user restart lan-mouse")
+    -- eww bar (~/.config/eww), restarted if it dies; started before dex so
+    -- its tray exists for autostarted apps
+    hl.exec_cmd(os.getenv("HOME") .. "/.config/eww/scripts/supervise.py")
     hl.exec_cmd("dex --autostart --environment Hyprland")
     hl.exec_cmd('mpvpaper -p -a FULL -o "loop hwdec=auto-safe" eDP-1 /home/acid/Pictures/wallpapers/jinx-2560x1600.mp4')
 end)
@@ -124,8 +127,8 @@ hl.config({
 
         blur = {
             enabled   = true,
-            size      = 3,
-            passes    = 1,
+            size      = 5,
+            passes    = 2,
             vibrancy  = 0.1696,
         },
     },
@@ -303,12 +306,14 @@ hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(),   { mouse = true })
 hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
 
 -- Laptop multimedia keys for volume and LCD brightness
-hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+"), { locked = true, repeating = true })
-hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"),      { locked = true, repeating = true })
-hl.bind("XF86AudioMute",        hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"),     { locked = true, repeating = true })
+-- (osd.py runs the same wpctl/brightnessctl commands and shows the value in eww)
+local osd = os.getenv("HOME") .. "/.config/eww/scripts/osd.py "
+hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd(osd .. "volume up"),                               { locked = true, repeating = true })
+hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd(osd .. "volume down"),                             { locked = true, repeating = true })
+hl.bind("XF86AudioMute",        hl.dsp.exec_cmd(osd .. "volume mute"),                             { locked = true, repeating = true })
 hl.bind("XF86AudioMicMute",     hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"),   { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessUp",  hl.dsp.exec_cmd("brightnessctl -e4 -n2 set 5%+"),                  { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessDown",hl.dsp.exec_cmd("brightnessctl -e4 -n2 set 5%-"),                  { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessUp",  hl.dsp.exec_cmd(osd .. "brightness up"),                           { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown",hl.dsp.exec_cmd(osd .. "brightness down"),                         { locked = true, repeating = true })
 
 -- Requires playerctl
 hl.bind("XF86AudioNext",  hl.dsp.exec_cmd("playerctl next"),       { locked = true })
@@ -356,6 +361,85 @@ hl.window_rule({
 --     no_anim = true,
 -- })
 -- overlayLayerRule:set_enabled(false)
+
+-- eww bar (namespace set in ~/.config/eww/eww.yuck): blur behind its translucent background
+hl.layer_rule({
+    name  = "blur-eww-bar",
+    match = { namespace = "^eww-bar$" },
+    blur  = true,
+})
+
+-- eww panels: no blur, because switching panels briefly stacks two panel
+-- windows and the blur behind the top one blurs the one below, which blinks.
+-- No layer animation: it stretches the panel for a frame whenever its
+-- height changes.
+hl.layer_rule({
+    name    = "eww-panel",
+    match   = { namespace = "^eww-panel$" },
+    no_anim = true,
+})
+
+-- Reopen the eww bar after a monitor change (scale, mode, rotation): eww
+-- sizes it only when it opens. The script does nothing while the bar fits.
+local ewwFitBar = os.getenv("HOME") .. "/.config/eww/scripts/fit-bar.py"
+hl.on("monitor.layout_changed", function () hl.exec_cmd(ewwFitBar) end)
+hl.on("monitor.added", function () hl.exec_cmd(ewwFitBar) end)
+hl.on("config.reloaded", function () hl.exec_cmd(ewwFitBar) end)
+
+-- Close an open eww panel on a click or Esc outside it. The binds are
+-- non-consuming, so the click or key still reaches whatever is under it.
+-- Clicks on the bar are left to eww (its icons toggle the panels).
+local function eww_layers(namespace)
+    local found = {}
+    for _, layer in ipairs(hl.get_layers()) do
+        if layer.namespace == namespace then
+            table.insert(found, layer)
+        end
+    end
+    return found
+end
+
+local function cursor_in(layers, pos)
+    for _, l in ipairs(layers) do
+        if pos.x >= l.x and pos.x < l.x + l.w and pos.y >= l.y and pos.y < l.y + l.h then
+            return true
+        end
+    end
+    return false
+end
+
+local ewwPanelClose = os.getenv("HOME") .. "/.config/eww/scripts/panel.py close"
+
+function eww_close_panel_outside()
+    local panels = eww_layers("eww-panel")
+    if #panels == 0 then return end
+    local pos = hl.get_cursor_pos()
+    if not pos or cursor_in(panels, pos) or cursor_in(eww_layers("eww-bar"), pos) then
+        return
+    end
+    hl.exec_cmd(ewwPanelClose)
+end
+
+-- Esc also cancels the Wi-Fi password window (namespace eww-dialog) and
+-- declines a Bluetooth pairing request (eww-bt-dialog).
+local ewwDialogCancel = os.getenv("HOME") .. "/.config/eww/scripts/net.py cancel"
+local ewwPairDecline = os.getenv("HOME") .. "/.config/eww/scripts/bt-agent.py reply no"
+
+function eww_close_panel_on_escape()
+    if #eww_layers("eww-dialog") > 0 then
+        hl.exec_cmd(ewwDialogCancel)
+    end
+    if #eww_layers("eww-bt-dialog") > 0 then
+        hl.exec_cmd(ewwPairDecline)
+    end
+    if #eww_layers("eww-panel") > 0 then
+        hl.exec_cmd(ewwPanelClose)
+    end
+end
+
+hl.bind("mouse:272", eww_close_panel_outside, { non_consuming = true })
+hl.bind("mouse:273", eww_close_panel_outside, { non_consuming = true })
+hl.bind("Escape",    eww_close_panel_on_escape, { non_consuming = true })
 
 -- Hyprland-run windowrule
 hl.window_rule({

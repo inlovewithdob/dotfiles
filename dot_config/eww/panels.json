@@ -1,0 +1,9 @@
+{
+  "net":   { "center": 175.0,  "class": "net", "reset": ["net_open=", "net_has_inet=false", "net_has_vpn=false",
+                                                         "net_has_bt=false", "net_settled=", "net_folding="],
+             "opened": "~/.config/eww/scripts/net.py rescan" },
+  "sound": { "center": 110.5,  "class": "sound",
+             "reset": ["sound_out_list=false", "sound_in_list=false",
+                       "sound_out_folding=", "sound_in_folding="] },
+  "lang":  { "center": 143.87, "class": "small" }
+}

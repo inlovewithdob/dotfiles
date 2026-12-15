@@ -1,0 +1,497 @@
+// Colors: tokens color.component.eww.* from ~/.config/theme (npm run build).
+@import "../theme/generated/eww/cyberpunk-dark";
+
+$font: "JetBrainsMono Nerd Font";
+
+.bar {
+  background-color: rgba($background, 0.25);
+  border-bottom: 1px solid $border;
+  color: $foreground;
+  font-family: $font;
+  font-size: 14px;
+  padding: 0 11px;
+}
+
+.sep {
+  color: $inactive;
+  padding: 0 11px;
+}
+
+// ---------- workspaces ----------
+
+.ws {
+  all: unset;
+  font-family: $font;
+  font-size: 14px;
+  min-width: 13px;
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: 4px;
+  color: $inactive;
+}
+.ws.occupied { color: $foreground_muted; }
+.ws:hover { background-color: $hover; }
+.ws.urgent { color: $warning; font-weight: bold; }
+.ws.active {
+  background-color: $accent;
+  color: $background;
+  font-weight: bold;
+}
+
+// ---------- window title ----------
+
+.title { padding: 0 8px; }
+.title .cls { color: $accent; }
+.title .dot { color: $foreground_muted; margin: 0 7px; }
+.title .text { color: $foreground; }
+
+// ---------- clock ----------
+
+.clock { color: $accent; font-weight: bold; padding: 0 4px; }
+
+// ---------- modules ----------
+
+// GtkEventBox ignores padding: .hover only paints the hover background,
+// the inner .mod widget carries padding and height (26px).
+.hover { border-radius: 4px; }
+.hover:hover,
+.hover.open { background-color: $hover; }
+.mod {
+  padding: 0 8px;
+  min-height: 26px;
+}
+.toggles .mod { padding: 0 6px; }
+
+.ic {
+  font-size: 18px;
+  min-width: 23px;
+}
+
+// Icon states: color only, no text.
+.on { color: $foreground; }
+.off { color: $inactive; }
+.err { color: $error; }
+.vpn-on { color: $vpn; }
+.bt-connected { color: $accent; }
+.bt-on { color: $foreground; }
+.bt-off { color: $inactive; }
+
+.vol.muted .ic { color: $inactive; }
+.mic.live .ic { color: $accent; }
+.mic.muted .ic { color: $error; }
+
+// below 10% red with "!", below 25% orange, below 50% yellow, else and full white
+.bat.charging .ic { color: $accent; }
+.bat.half .ic { color: $warning; }
+.bat.low .ic { color: $caution; }
+.bat.critical .ic { color: $error; }
+
+// layout: plain code, sized and hovered like the icons
+.lang {
+  color: $foreground;
+  font-weight: bold;
+  letter-spacing: 0.55px;
+  padding: 0 7px;
+  min-height: 26px;
+  border-radius: 4px;
+}
+.lang-hit:hover .lang,
+.lang-hit.open .lang { background-color: $hover; }
+
+.tray { padding: 0 4px 0 2px; }
+
+// ---------- tooltip ----------
+
+// One style for all hover hints: small, single line, muted.
+tooltip {
+  background-color: $tooltip_background;
+  border: 1px solid $border;
+  border-radius: 5px;
+  padding: 0;
+}
+// The theme pads every widget inside a tooltip; only .tip keeps padding.
+tooltip * { padding: 0; }
+.tip {
+  color: $foreground_muted;
+  font-family: $font;
+  font-size: 14px;
+  padding: 1px 8px;
+}
+.tip.err { color: $error; }
+.tip .active { color: $accent; }
+.tip .inactive { color: $inactive; }
+
+// ---------- tray menus ----------
+// Tray menus are GTK menus inside the eww process; without these rules
+// they render with a transparent background.
+
+menu {
+  background-color: $tooltip_background;
+  border: 1px solid $border;
+  border-radius: 8px;
+  padding: 5px;
+  color: $foreground;
+  font-family: $font;
+  font-size: 15px;
+}
+menu menuitem {
+  padding: 5px 13px;
+  border-radius: 5px;
+}
+menu menuitem:hover {
+  background-color: $hover;
+}
+menu menuitem:disabled,
+menu menuitem:disabled label {
+  color: $inactive;
+}
+menu separator {
+  background-color: $border;
+  min-height: 1px;
+  margin: 5px 0;
+}
+
+// ---------- panels (panels.yuck) ----------
+
+// GTK paints toplevel windows with the theme background; panel windows
+// (the gap above a panel, its rounded corners) must stay see-through.
+window { background-color: transparent; }
+// Mockup sizes are border-box; GTK min-width/min-height are content sizes,
+// so they are given here minus padding and border.
+
+.panel button { all: unset; }
+
+.panel-frame { padding: 8px 0 0 0; } // gap under the bar
+
+.panel {
+  background-color: $tooltip_background;
+  border: 1px solid $border;
+  border-radius: 13px;
+  padding: 13px;
+  min-width: 348px;                 // 376px
+  color: $foreground;
+  font-family: $font;
+  font-size: 15px;
+}
+.panel.sound { min-width: 373px; }  // 401px
+.panel.small { padding: 8px; min-width: 233px; } // 251px
+.panel.net { min-width: 373px; }    // 401px
+.panel.morph { padding: 0; min-width: 0; } // size set inline by panels.yuck
+.panel.morph-content { background-color: transparent; border-color: transparent; }
+
+.p-head { padding: 3px 5px 10px 5px; }
+.p-head .ic { color: $accent; font-size: 20px; min-width: 23px; }
+.p-head .name { font-size: 16px; font-weight: bold; }
+
+.section {
+  padding: 13px 5px 5px 5px;
+  color: $inactive;
+  font-size: 13px;
+  letter-spacing: 1px;
+}
+
+.p-empty { color: $inactive; font-size: 14px; padding: 8px 8px; }
+
+// rows: the eventbox paints hover, the inner .row-in holds padding and height
+.row { border-radius: 8px; }
+.row:hover { background-color: $hover; }
+.row-in { min-height: 38px; padding: 0 8px; }
+.row .ic { color: $foreground_muted; font-size: 18px; min-width: 23px; }
+.row .meta { color: $inactive; font-size: 14px; }
+.row.sel .ic,
+.row.sel .name,
+.row.sel .meta { color: $accent; }
+.row .acts { opacity: 0; }
+.row:hover .acts { opacity: 1; }
+// Buttons and the busy spinner cover the end of the row (bt-row, wifi-row),
+// so they get the row's background and its right corners.
+// The cut name fades out over their first 20px instead of ending abruptly.
+.row .acts,
+.row .busy {
+  padding: 0 8px 0 20px;
+  border-radius: 0 8px 8px 0;
+}
+.row .acts,
+.row:hover .busy {
+  background-image: linear-gradient(to right, rgba($hover, 0), $hover 20px);
+}
+.row .busy {
+  background-image: linear-gradient(to right, rgba($tooltip_background, 0), $tooltip_background 20px);
+  color: $foreground_muted;
+  font-size: 14px;
+}
+.row:hover .meta { opacity: 0; }
+.chev { color: $inactive; font-size: 15px; }
+.picker { padding-left: 15px; }
+
+// small buttons (.panel prefix: must beat the `.panel button` reset)
+.panel .mini {
+  min-height: 25px;                 // 27px
+  min-width: 13px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  color: $foreground_muted;
+  font-family: $font;
+  font-size: 14px;
+  letter-spacing: 0;
+}
+.panel .mini:hover { background-color: $background; color: $foreground; }
+.panel .mini.danger:hover { color: $error; }
+.panel .mini.outline { border-color: $border; }
+.panel .mini.outline:hover { border-color: $accent; color: $accent; background-color: transparent; }
+.panel .mini .g { font-size: 16px; }
+
+@keyframes spin { to { -gtk-icon-transform: rotate(1turn); } }
+.scan.spin { animation: spin 1s linear infinite; }
+
+// switch: the knob slides by its margin (2px off, 18px on) and the colors
+// fade, both over the same 200ms
+.switch {
+  min-width: 35px;
+  min-height: 20px;
+  border-radius: 10px;
+  background-color: $border;
+  transition: background-color 200ms ease-in-out;
+}
+.switch.on { background-color: $accent; }
+.switch .knob {
+  min-width: 15px;
+  min-height: 15px;
+  margin: 2px 2px 2px 2px;
+  border-radius: 50%;
+  background-color: $foreground_muted;
+  transition: margin 200ms ease-in-out, background-color 200ms ease-in-out;
+}
+.switch.on .knob { margin-left: 18px; background-color: $background; }
+
+// slider
+.slider { min-height: 38px; padding: 0 8px; }
+.slider .mute { color: $foreground; font-size: 19px; min-width: 23px; }
+.slider.muted .mute { color: $inactive; }
+.slider .label { color: $foreground_muted; min-width: 78px; margin-left: 8px; }
+.slider .val { color: $foreground_muted; font-size: 14px; min-width: 43px; }
+// The knob is centered on the trough's ends at 0% and 100%: half the knob
+// (15px) of padding keeps it inside the scale, or that half ignores clicks.
+.slider scale { padding: 0 8px; margin: 0; min-height: 20px; }
+.slider scale trough {
+  min-height: 5px;
+  border: none;
+  border-radius: 3px;
+  background-color: $border;
+  background-image: none;
+  outline: none;
+}
+.slider scale highlight {
+  min-height: 5px;
+  border: none;
+  border-radius: 3px;
+  background-color: $accent;
+  background-image: none;
+}
+.slider.muted scale highlight { background-color: $inactive; }
+.slider scale slider {
+  min-width: 15px;
+  min-height: 15px;
+  margin: -5px 0;
+  border: none;
+  border-radius: 50%;
+  background-color: $foreground;
+  background-image: none;
+  box-shadow: none;
+  outline: none;
+}
+
+// layout menu
+.kbd {
+  min-width: 20px;                  // 32px
+  min-height: 20px;
+  padding: 0 5px;
+  border: 1px solid $border;
+  border-radius: 5px;
+  color: $accent;
+  font-size: 14px;
+  font-weight: bold;
+}
+.row.sel .kbd { border-color: $accent; }
+.hint { padding: 8px 8px 3px 8px; color: $inactive; font-size: 13px; }
+
+// ---------- network panel ----------
+
+// tiles: icon in a frame, title and state; the frame lights up when on
+.tile { border-radius: 8px; }
+.tile:hover, .tile.expanded { background-color: $hover; }
+.tile-in { min-height: 55px; padding: 0 10px; }
+.tile .bigic {
+  min-width: 33px;                  // 35px with the border
+  min-height: 33px;
+  border-radius: 8px;
+  border: 1px solid $border;
+  background-color: $background;
+  color: $inactive;
+  font-size: 19px;
+  transition: color 200ms ease-in-out, border-color 200ms ease-in-out;
+}
+// the mask glyph is drawn right of its cell's center: pull it back
+.tile.vpn .bigic label { margin-right: 4px; }
+// the ethernet glyph sits about 1px right of and above center
+.tile .bigic label.eth { margin-right: 3px; margin-top: 3px; }
+.tile.on .bigic { color: $accent; border-color: $accent; }
+.tile.vpn.on .bigic { color: $vpn; border-color: $vpn; }
+.tile .t1 { font-size: 15px; font-weight: bold; }
+.tile .t2 { font-size: 14px; color: $inactive; transition: color 200ms ease-in-out; }
+.tile.on .t2 { color: $foreground_muted; }
+.tile.vpn.on .t2 { color: $vpn; }
+.tile .chev { margin-left: 5px; }
+
+// network panel details (net-detail): slide open and shut (ease-in-out),
+// fading in a bit slower than they slide. A transition shorter than the
+// slide would make GTK skew the slide's curve once it ends: so the fade-out
+// is as long as the slide.
+.fold { opacity: 0; }
+.fold.shown { opacity: 1; transition: margin-top 200ms ease-in-out, opacity 250ms ease-in-out; }
+.fold.folding { transition: margin-top 200ms ease-in-out, opacity 200ms ease-in-out; }
+
+// unfolded details: indented under the tile, with a guide line
+.detail {
+  margin: 0 0 5px 18px;
+  padding: 3px 0 3px 13px;
+  border-left: 1px solid $border;
+}
+.row .sig { color: $foreground_muted; font-size: 18px; min-width: 23px; }
+.row.sel .sig { color: $accent; }
+.row .lock { color: $inactive; font-size: 14px; }
+.row .trail { min-width: 76px; }    // "connected" (9 characters of 14px)
+.kv { min-height: 30px; padding: 0 8px; font-size: 14px; }
+.kv .k { color: $inactive; }
+.kv .v { color: $foreground_muted; }
+.kv .v.vpn { color: $vpn; }
+
+// ---------- Wi-Fi password window ----------
+
+.dialog button { all: unset; }
+.dialog {
+  background-color: $tooltip_background;
+  border: 1px solid $border;
+  border-radius: 13px;
+  padding: 15px;
+  min-width: 343px;                 // 375px
+  color: $foreground;
+  font-family: $font;
+  font-size: 15px;
+}
+.dialog .p-head { padding: 0 0 8px 0; }
+.dialog .cap { color: $foreground_muted; font-size: 14px; }
+.dialog .field {
+  margin: 10px 0 13px 0;
+  padding: 0 5px 0 10px;
+  min-height: 35px;                 // 37px with the border
+  border: 1px solid $accent;
+  border-radius: 8px;
+  background-color: $background;
+}
+.dialog entry {
+  background: none;
+  border: none;
+  box-shadow: none;
+  outline: none;
+  padding: 0;
+  min-height: 0;
+  color: $foreground;
+  caret-color: $accent;
+  font-family: $font;
+  font-size: 15px;
+}
+.dialog .eye {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0 5px;
+  color: $inactive;
+  font-family: $font;
+  font-size: 16px;
+}
+.dialog .eye:hover { color: $foreground; }
+.dialog .mini {
+  min-height: 25px;
+  min-width: 13px;
+  padding: 0 10px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: none;
+  box-shadow: none;
+  color: $foreground_muted;
+  font-family: $font;
+  font-size: 14px;
+}
+.dialog .mini.outline { border-color: $border; }
+.dialog .mini.outline:hover { border-color: $accent; color: $accent; }
+.dialog .mini.primary { background-color: $accent; color: $background; font-weight: bold; }
+.dialog .mini.primary:hover { background-color: $accent; color: $background; }
+
+// Bluetooth pairing window (same plate)
+.dialog .code {
+  margin: 10px 0 13px 0;
+  color: $accent;
+  font-size: 30px;
+  font-weight: bold;
+  letter-spacing: 5px;
+}
+.dialog .cap.ask { margin-bottom: 13px; }  // no code or field below it
+
+// ---------- scrolling lists ----------
+
+.panel scrolledwindow { background: none; border: none; }
+.panel scrolledwindow undershoot,
+.panel scrolledwindow overshoot { background: none; }
+.panel scrollbar {
+  background: none;
+  border: none;
+}
+.panel scrollbar slider {
+  min-width: 5px;
+  min-height: 30px;
+  border: none;
+  border-radius: 3px;
+  background-color: $border;
+}
+.panel scrollbar slider:hover,
+.panel scrollbar slider:active { background-color: $inactive; }
+
+// ---------- volume / brightness plate (scripts/osd.py) ----------
+
+.osd {
+  background-color: $tooltip_background;
+  border: 1px solid $border;
+  border-radius: 13px;
+  padding: 10px 15px;
+  color: $foreground;
+  font-family: $font;
+  font-size: 14px;
+}
+.osd .ic { font-size: 20px; min-width: 23px; }
+.osd .val { color: $foreground_muted; min-width: 43px; }
+// GTK's own progress bar styles (borders, shadows, margins) are cleared
+.osd progressbar { background: none; border: none; box-shadow: none; padding: 0; margin: 0; }
+.osd progressbar trough {
+  min-width: 220px;
+  min-height: 5px;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+  background-image: none;
+  border: none;
+  border-radius: 3px;
+  background-color: $border;
+}
+.osd progressbar progress {
+  min-height: 5px;
+  margin: 0;
+  box-shadow: none;
+  background-image: none;
+  border: none;
+  border-radius: 3px;
+  background-color: $accent;
+}
+.osd.muted .ic { color: $inactive; }
+.osd.muted progressbar progress { background-color: $inactive; }

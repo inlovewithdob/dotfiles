@@ -1,0 +1,559 @@
+; Panels opened from the bar (network, sound, keyboard layout) and the Wi-Fi
+; password window.
+; Design: ~/.config/eww/eww.scss "panels" section; open/close/switch:
+; scripts/panel.py. A click or Esc outside a panel closes it: Hyprland binds
+; in hyprland.lua.
+;
+; All panels share one window, "panel-window" (not "panel": eww gives a
+; window its name as a CSS class, and .panel is the plate), opened once per
+; panel with --id panel-NAME. To add a panel NAME:
+;   1. here: a widget NAME-content with its content;
+;   2. panels.json: an entry NAME with
+;        center  distance in px from the screen's right edge to the center of
+;                its bar icon (measured; eww cannot report widget positions)
+;        class   size class of the plate in eww.scss: "" (376px), "sound"
+;                (401px), "net" (401px), "small" (251px)
+;        reset   optional "var=value" updates applied when panels close
+;        opened  optional shell command run once the panel has opened
+;   3. eww.yuck: a bar icon with
+;        :onclick "EWW_PANEL_DETACHED=1 setsid -f ~/.config/eww/scripts/panel.py NAME >/dev/null 2>&1"
+;      and the class "open" while open_panel == NAME.
+; panel.py places the window under the icon from "center" and the panel's
+; real width, kept on screen: x = max(0, center - width / 2).
+
+(defvar open_panel "")
+(defvar sound_out_list false)
+(defvar sound_in_list false)
+(defvar sound_out_folding "") ; the list is folding (scripts/sound-list.sh)
+(defvar sound_in_folding "")
+(defvar net_open "")          ; unfolded tile of the network panel: inet, vpn, bt
+(defvar net_has_inet false)  ; the tile's content exists (scripts/net-tile.sh)
+(defvar net_has_vpn false)
+(defvar net_has_bt false)
+(defvar net_folding "")       ; tile folding up (scripts/net-tile.sh)
+(defvar net_settled "")       ; tile done unfolding: its Wi-Fi rows past the first 6 exist
+(defvar wifi_pw_show false)   ; wifi-pass: show the password
+; Switches flip at once on a click: until the real state (bt, net) catches
+; up, they show the state clicked to: "on" or "off" ("" = no pending click).
+(defvar sw_bt "")
+(defvar sw_wifi "")
+
+(deflisten net
+  :initial '{"wifi_on":false,"wifi_dev":"","wired":[],"networks":[],"scanning":false}'
+  "~/.config/eww/scripts/net.py")
+
+; Animation values from scripts/anim.py, driven by scripts/panel.py: per panel
+; in panels.json p (open progress) and c (content opacity); m is the sliding
+; morph plate (rectangle x y w h, opacity a of the old and b of the new
+; content, v of the whole plate).
+; Also referenced by the bar (eww.yuck), so the listener runs before a panel
+; opens and never misses a command.
+(deflisten panel_anim
+  :initial '{"m":{"x":0,"y":0,"w":0,"h":0,"a":1,"b":0,"v":0}}'
+  "~/.config/eww/scripts/anim.py")
+
+(defpoll kb :interval "60s"
+  :initial '{"layouts":[],"shortcut":""}'
+  "~/.config/eww/scripts/layouts.py")
+
+; ---------- shared components ----------
+
+; Panel with the open/close animation: fades in while it grows from 95% to
+; full size, as if coming from a distance. The top edge stays in place and
+; the panel stays centered: transform scales from the top-left corner and
+; applies translate-x in scaled units, so the shift is (100 - S) / 2 / S of
+; the width, S being the scale in percent. The content has its own opacity
+; (c) for switching between panels.
+(defwidget animated [name ?cls]
+  (transform :scale-x "${95 + 5 * panel_anim[name].p}%"
+             :scale-y "${95 + 5 * panel_anim[name].p}%"
+             :translate-x "${(5 - 5 * panel_anim[name].p) * 50 / (95 + 5 * panel_anim[name].p)}%"
+    (box :style "opacity: ${panel_anim[name].p};"
+      (box :class "panel ${cls ?: ''}" :orientation "v" :space-evenly false
+        (box :orientation "v" :space-evenly false :style "opacity: ${panel_anim[name].c};"
+          (children))))))
+
+; A list that scrolls past 5.5 rows (209px): the half row shows there is
+; more. Rows are 38px high, so a shorter list gets exactly its height.
+; Its child is a vertical box with the rows (a for loop can only sit
+; directly in a box).
+(defwidget scroll-list [count]
+  ; hidden when empty: an empty scroll still takes the scrollbar's height
+  (scroll :class "list" :vscroll true :hscroll false :visible {count > 0}
+          :height {count > 5.5 ? 209 : count * 38}
+    (children)))
+
+(defwidget panel-head [icon title]
+  (box :class "p-head" :space-evenly false :spacing 10
+    (label :class "ic" :text icon)
+    (label :class "name" :xalign 0 :hexpand true :text title)
+    (children)))
+
+(defwidget section [title]
+  (box :class "section" :space-evenly false
+    (label :xalign 0 :hexpand true :valign "center" :text title)
+    (children)))
+
+; The knob is moved by its margin (see .switch in eww.scss), so the change
+; is animated by a CSS transition, like the colors.
+(defwidget switch [on onclick]
+  (eventbox :valign "center" :onclick onclick
+    (box :class "switch ${on ? 'on' : ''}"
+      (box :class "knob" :halign "start" :valign "center"))))
+
+; Volume slider with a mute button and a percentage.
+(defwidget slider [value muted icon muted-icon onchange onmute ?label]
+  ; spacing 2 + the scale's 8px padding (see .slider in eww.scss) = 10px gaps
+  (box :class "slider ${muted ? 'muted' : ''}" :space-evenly false :spacing 2
+    (button :class "mute" :onclick onmute {muted ? muted-icon : icon})
+    (label :class "label" :visible {label != ""} :xalign 0 :limit-width 9 :text {label ?: ""})
+    ; eww creates the scale with range 0..100, whose last 1 is unreachable
+    ; (the knob ends at 99), and applies :max and :value in no fixed order:
+    ; with :max 101, 100 was sometimes clamped to 99 when the panel opened and
+    ; the knob jumped on the next volume change. So :max stays 100 and the end
+    ; of the scale (99) means 100%: onchange gets the volume in $v.
+    (scale :hexpand true :min 0 :max 100 :value value :round-digits 0
+           :onchange "case {} in 99*|100*) v=100 ;; *) v={} ;; esac; ${onchange}")
+    (label :class "val" :xalign 1 :text "${value}%")))
+
+; ---------- busy rows ----------
+
+; Rows busy with a slow action, {key: label} (scripts/busy.py): such a row
+; shows busy-mark instead of its buttons and status.
+(defvar busy "{}")
+
+; The spinner exists only while busy: an image loads its SVG anew in every
+; row, even hidden, which doubled the time to unfold the Wi-Fi list.
+(defwidget busy-mark [label]
+  (box :class "busy" :halign "end" :space-evenly false :spacing 8 :visible {label != ""}
+       :valign "fill"
+    (literal :valign "center"
+             :content {label == "" ? "" : "(image :class 'scan spin' :path '/home/acid/.config/theme/generated/eww/refresh.svg')"})
+    (label :text label)))
+
+; ---------- Bluetooth ----------
+
+; The name takes the whole row; the buttons (on hover) and busy-mark cover
+; its end, on the row's background (.row .acts / .row .busy in eww.scss).
+; Rows sit in a scroll-list, so a long name is cut to the width it gets.
+(defwidget bt-row [dev]
+  (eventbox :class "row ${dev.connected ? 'sel' : ''}"
+    (overlay
+      (box :class "row-in" :space-evenly false :spacing 10
+        (label :class "ic" :text {dev.icon})
+        (label :class "name" :xalign 0 :hexpand true :truncate true :text {dev.name})
+        (label :class "meta" :halign "end" :text {dev.connected ? "connected" : ""}))
+      (box :class "acts" :halign "end" :space-evenly false :spacing 3
+           :visible {(busy?.["bt-" + dev.mac] ?: "") == ""}
+        (button :valign "center" :class "mini outline"
+                :onclick "~/.config/eww/scripts/bt-action.py ${dev.connected ? 'disconnect' : 'connect'} ${dev.path}"
+                {dev.connected ? "Disconnect" : "Connect"})
+        (button :valign "center" :class "mini danger" :tooltip "Forget"
+                :onclick "~/.config/eww/scripts/bt-action.py forget ${dev.path}"
+                (label :class "g" :text "󰩺")))
+      (busy-mark :label {busy?.["bt-" + dev.mac] ?: ""}))))
+
+; As bt-row: Pair (on hover) and busy-mark cover the end of the row.
+(defwidget bt-found-row [dev]
+  (eventbox :class "row"
+    (overlay
+      (box :class "row-in" :space-evenly false :spacing 10
+        (label :class "ic" :text {dev.icon})
+        (label :class "name" :xalign 0 :hexpand true :truncate true :text {dev.name}))
+      (box :class "acts" :halign "end" :space-evenly false
+           :visible {(busy?.["bt-" + dev.mac] ?: "") == ""}
+        (button :valign "center" :class "mini outline"
+                :onclick "~/.config/eww/scripts/bt-action.py pair ${dev.path}"
+                "Pair"))
+      (busy-mark :label {busy?.["bt-" + dev.mac] ?: ""}))))
+
+(defwidget bt-body []
+  (box :orientation "v" :space-evenly false
+      (section :title "POWER"
+        (switch :on {(sw_bt != "" ? sw_bt == "on" : bt.powered)}
+                :onclick "eww update sw_bt=${(sw_bt != '' ? sw_bt == 'on' : bt.powered) ? 'off' : 'on'}; setsid -f sh -c 'bluetoothctl power ${(sw_bt != '' ? sw_bt == 'on' : bt.powered) ? 'off' : 'on'}; sleep 1.5; eww update sw_bt=' >/dev/null 2>&1"))
+      (box :orientation "v" :space-evenly false :visible {bt.powered}
+        (section :title "PAIRED")
+        (label :class "p-empty" :xalign 0 :visible {arraylength(bt.paired) == 0} :text "No paired devices")
+        (scroll-list :count {arraylength(bt.paired)}
+          (box :orientation "v" :space-evenly false
+            (for dev in {bt.paired}
+              (bt-row :dev dev))))
+        (section :title "AVAILABLE"
+          (button :valign "center" :class "mini"
+                  :onclick "setsid -f bluetoothctl --timeout 20 scan on >/dev/null 2>&1"
+                  (box :space-evenly false :spacing 5
+                    (image :class "scan ${bt.discovering ? 'spin' : ''}"
+                           :path "/home/acid/.config/theme/generated/eww/refresh.svg")
+                    (label :text {bt.discovering ? "Scanning" : "Scan"}))))
+        (label :class "p-empty" :xalign 0
+               :visible {arraylength(bt.available) == 0}
+               :text {bt.discovering ? "Searching…" : "Press Scan to find devices"})
+        (scroll-list :count {arraylength(bt.available)}
+          (box :orientation "v" :space-evenly false
+            (for dev in {bt.available}
+              (bt-found-row :dev dev)))))))
+
+; ---------- Network ----------
+
+; A tile: icon, title and state; a click unfolds its details (one at a time).
+(defwidget net-tile [id icon title state ?cls]
+  (eventbox :class "tile ${cls ?: ''} ${net_open == id ? 'expanded' : ''}"
+            :onclick "~/.config/eww/scripts/net-tile.sh ${id} ${net_open}"
+    (box :class "tile-in" :space-evenly false :spacing 13
+      (box :class "bigic" :valign "center" (label :class {icon == "󰈀" ? "eth" : ""} :text icon))
+      (box :orientation "v" :space-evenly false :valign "center" :hexpand true
+        (label :class "t1" :xalign 0 :text title)
+        (label :class "t2" :xalign 0 :limit-width 34 :text state))
+      (label :class "chev" :text {net_open == id ? "󰅀" : "󰅂"}))))
+
+; Details of tile ID: widget BODY, unfolded under the tile. They slide open
+; with an ease-in-out (.fold, eww.scss), animated by GTK itself: a CSS
+; transition of a negative margin-top, from -H (H = their height) to 0, in
+; a revealer that stays open only to cut off what is shifted out (its own
+; slide has a fixed ease-out curve). eww cannot measure a widget, so the
+; caller works H out from the state (as eww.scss makes the parts, measured);
+; when unfolded the margin is 0, so a wrong H only spoils the animation,
+; never the final look. They also fade in and out.
+; A folded tile has no content at all (the Wi-Fi list alone made the panel
+; slow to open): HAS (net_has_ID) is set just before it unfolds and cleared
+; once it has folded (scripts/net-tile.sh). The content is rebuilt whenever
+; KEY changes: KEY joins the states that show or hide parts of BODY (inside
+; a folding revealer eww lost track of parts that appear). eww rebuilds a
+; literal whenever a variable in it changes, even to the same text, and a
+; rebuild stalls the animation: so the literal depends on nothing else.
+(defwidget net-detail [id body key has h]
+  (revealer :reveal true :transition "none"
+    ; only unfolding (shown) and folding animate: other changes (content
+    ; built or dropped) are instant
+    (box :class "fold ${net_open == id ? 'shown' : net_folding == id ? 'folding' : ''}"
+         :orientation "v" :space-evenly false
+         :style "margin-top: ${has && net_open != id ? -h : 0}px;"
+      (literal :content {has ? "(box :class 'detail key-${key}' :orientation 'v' :space-evenly false (${body}))" : "(box)"}))))
+
+; As bt-row: the buttons and busy-mark cover the end of the row.
+(defwidget wifi-row [n]
+  (eventbox :class "row ${n.active ? 'sel' : ''}"
+    (overlay
+      (box :class "row-in" :space-evenly false :spacing 10
+        (label :class "sig" :text {n.icon})
+        (label :class "name" :xalign 0 :hexpand true :truncate true :text {n.ssid})
+        (label :class "lock" :text {n.secure ? "󰌾" : ""})
+        ; fixed width ("connected"), so the lock stays in one column
+        (box :class "trail" :space-evenly false
+          (label :class "meta" :hexpand true :xalign 1
+                 :text {n.active ? "connected" : n.saved ? "saved" : ""})))
+      (box :class "acts" :halign "end" :space-evenly false :spacing 3
+           :visible {(busy?.["wifi-" + n.id] ?: "") == ""}
+        (button :valign "center" :class "mini outline"
+                :onclick "~/.config/eww/scripts/net.py ${n.active ? 'down' : 'connect'} ${n.id}"
+                {n.active ? "Disconnect" : "Connect"})
+        (button :valign "center" :class "mini danger" :tooltip "Forget" :visible {n.saved}
+                :onclick "~/.config/eww/scripts/net.py forget ${n.id}"
+                (label :class "g" :text "󰩺")))
+      (busy-mark :label {busy?.["wifi-" + n.id] ?: ""}))))
+
+(defwidget inet-body []
+  (box :orientation "v" :space-evenly false
+    (box :orientation "v" :space-evenly false :visible {arraylength(net.wired) > 0}
+      (section :title "WIRED")
+      (box :orientation "v" :space-evenly false
+        (for w in {net.wired}
+          (box :class "row ${w.active ? 'sel' : ''}"
+            (box :class "row-in" :space-evenly false :spacing 10
+              (label :class "ic" :text "󰈀")
+              (label :class "name" :xalign 0 :hexpand true :limit-width 22 :text {w.name})
+              (label :class "meta" :text {w.active ? "connected" : "disconnected"}))))))
+    (section :title "WI-FI"
+      (switch :on {(sw_wifi != "" ? sw_wifi == "on" : net.wifi_on)}
+              :onclick "eww update sw_wifi=${(sw_wifi != '' ? sw_wifi == 'on' : net.wifi_on) ? 'off' : 'on'}; ~/.config/eww/scripts/net.py wifi ${(sw_wifi != '' ? sw_wifi == 'on' : net.wifi_on) ? 'off' : 'on'}"))
+    (label :class "p-empty" :xalign 0
+           :visible {!net.wifi_on || arraylength(net.networks) == 0}
+           :text {!net.wifi_on ? "Wi-Fi is off" : net.scanning ? "Searching…" : "No networks found"})
+    (box :orientation "v" :space-evenly false :visible {net.wifi_on}
+      (scroll-list :count {arraylength(net.networks)}
+        (box :orientation "v" :space-evenly false
+          ; the rows past 6 (out of view) only once unfolded: fewer to show
+          ; at the first frame of the unfolding
+          (for n in {jq(net.networks, ".[:6]")}
+            (wifi-row :n n))
+          (for n in {net_settled == "inet" ? jq(net.networks, ".[6:]") : "[]"}
+            (wifi-row :n n))))
+      (box :class "section" :space-evenly false
+        (box :hexpand true)
+        (button :valign "center" :class "mini"
+                :onclick "~/.config/eww/scripts/net.py rescan"
+                (box :space-evenly false :spacing 5
+                  (image :class "scan ${net.scanning ? 'spin' : ''}"
+                         :path "/home/acid/.config/theme/generated/eww/refresh.svg")
+                  (label :text {net.scanning ? "Scanning" : "Rescan"})))))))
+
+(defwidget vpn-body []
+  (box :orientation "v" :space-evenly false
+    (box :class "kv" :space-evenly false
+      (label :class "k" :xalign 0 :hexpand true :text "Client")
+      (label :class "v" :text "AmneziaVPN"))
+    (box :class "kv" :space-evenly false
+      (label :class "k" :xalign 0 :hexpand true :text "Interface")
+      (label :class "v" :text {sys.vpn.on ? sys.vpn.device : "—"}))
+    (box :class "kv" :space-evenly false
+      (label :class "k" :xalign 0 :hexpand true :text "Status")
+      (label :class "v ${sys.vpn.on ? 'vpn' : ''}" :text {sys.vpn.on ? "connected" : "off"}))
+    (box :class "section" :space-evenly false
+      (box :hexpand true)
+      (button :valign "center" :class "mini outline"
+              :onclick "~/.config/eww/scripts/panel.py close; setsid -f /opt/AmneziaVPN/bin/AmneziaVPN >/dev/null 2>&1"
+              (box :space-evenly false :spacing 5
+                (label :class "g" :text "󰏌")
+                (label :text "Open AmneziaVPN"))))))
+
+(defwidget net-content []
+  (box :orientation "v" :space-evenly false
+    (panel-head :icon "󰖩" :title "Network")
+
+    (net-tile :id "inet" :cls {sys.net.type == "none" ? "" : "on"}
+              :icon {sys.net.type == "wifi" ? "󰖩" : sys.net.type == "ethernet" ? "󰈀" : "󰖪"}
+              :title "Internet"
+              :state {sys.net.type == "ethernet" ? "Wired · ${sys.net.device}"
+                      : sys.net.type == "wifi" ? "Wi-Fi · ${sys.net.ssid}"
+                      : "Disconnected"})
+    (net-detail :id "inet" :body "inet-body" :has net_has_inet
+                ; heights: .detail 11, .section 36 (with a switch 38, a button 45),
+                ; .p-empty 36, rows 38, scroll-list up to 209
+                :h {11 + (arraylength(net.wired) > 0 ? 36 + 38 * arraylength(net.wired) : 0) + 38
+                    + (!net.wifi_on || arraylength(net.networks) == 0 ? 36 : 0)
+                    + (net.wifi_on ? 45 + (arraylength(net.networks) > 5.5 ? 209 : 38 * arraylength(net.networks)) : 0)}
+                :key {(net.wifi_on ? "w" : "") + (arraylength(net.networks) > 0 ? "n" : "")
+                      + (arraylength(net.wired) > 0 ? "c" : "")})
+
+    (net-tile :id "vpn" :cls {sys.vpn.on ? "vpn on" : "vpn"} :icon "󰴂" :title "VPN"
+              :state {sys.vpn.on ? "Connected · AmneziaVPN · ${sys.vpn.device}" : "Off · AmneziaVPN"})
+    (net-detail :id "vpn" :body "vpn-body" :has net_has_vpn :h 146 :key "")
+
+    (net-tile :id "bt" :cls {(sw_bt != "" ? sw_bt == "on" : bt.powered) ? "on" : ""} :icon "󰂯" :title "Bluetooth"
+              :state {!bt.powered ? "Off"
+                      : bt.state == "connected" ? "On · device connected"
+                      : "On · no devices connected"})
+    (net-detail :id "bt" :body "bt-body" :has net_has_bt
+                :h {!bt.powered ? 49 : 11 + 38 + 36 + 45
+                    + (arraylength(bt.paired) == 0 ? 36 : arraylength(bt.paired) > 5.5 ? 209 : 38 * arraylength(bt.paired))
+                    + (arraylength(bt.available) == 0 ? 36 : arraylength(bt.available) > 5.5 ? 209 : 38 * arraylength(bt.available))}
+                :key {(bt.powered ? "p" : "") + (arraylength(bt.paired) > 0 ? "d" : "")
+                      + (arraylength(bt.available) > 0 ? "a" : "")})))
+
+
+; ---------- Sound ----------
+
+(defwidget device-picker [devices set-cmd]
+  (box :class "picker" :orientation "v" :space-evenly false
+    (scroll-list :count {arraylength(devices)}
+      (box :orientation "v" :space-evenly false
+        (for dev in devices
+          (eventbox :class "row ${dev.default ? 'sel' : ''}"
+                    :onclick "${set-cmd} '${dev.name}'"
+            (box :class "row-in" :space-evenly false :spacing 10
+              (label :class "ic" :text {dev.default ? "󰄬" : ""})
+              (label :class "name" :xalign 0 :hexpand true :limit-width 28 :text {dev.label}))))))))
+
+; A device list, unfolded while OPEN: slides open and shut as net-detail
+; does (H its height); FOLDING is set while it folds.
+(defwidget sound-fold [open folding h]
+  (revealer :reveal true :transition "none"
+    (box :class "fold ${open ? 'shown' : folding != '' ? 'folding' : ''}"
+         :orientation "v" :space-evenly false
+         :style "margin-top: ${open ? 0 : -h}px;"
+      (children))))
+
+(defwidget sound-content []
+  (box :orientation "v" :space-evenly false
+      (panel-head :icon "󰕾" :title "Sound")
+
+      (section :title "OUTPUT")
+      (slider :value {vol.volume} :muted {vol.muted} :icon "󰕾" :muted-icon "󰖁"
+              :onchange "wpctl set-volume @DEFAULT_AUDIO_SINK@ $v%"
+              :onmute "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle")
+      (eventbox :class "row ${sound_out_list ? 'expanded' : ''}"
+                :onclick "~/.config/eww/scripts/sound-list.sh out ${sound_out_list}"
+        (box :class "row-in" :space-evenly false :spacing 10
+          (label :class "ic" :text "󰓃")
+          (label :class "name" :xalign 0 :hexpand true :limit-width 28 :text {vol.output})
+          (label :class "chev" :text {sound_out_list ? "󰅀" : "󰅂"})))
+      (sound-fold :open sound_out_list :folding sound_out_folding
+                  :h {arraylength(vol.sinks) > 5.5 ? 209 : 38 * arraylength(vol.sinks)}
+        (device-picker :devices {vol.sinks} :set-cmd "pactl set-default-sink"))
+
+      (section :title "INPUT")
+      (slider :value {vol.mic.volume} :muted {vol.mic.muted} :icon "󰍬" :muted-icon "󰍭"
+              :onchange "wpctl set-volume @DEFAULT_AUDIO_SOURCE@ $v%"
+              :onmute "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle")
+      (eventbox :class "row ${sound_in_list ? 'expanded' : ''}"
+                :onclick "~/.config/eww/scripts/sound-list.sh in ${sound_in_list}"
+        (box :class "row-in" :space-evenly false :spacing 10
+          (label :class "ic" :text "󰍬")
+          (label :class "name" :xalign 0 :hexpand true :limit-width 28 :text {vol.mic.label})
+          (label :class "chev" :text {sound_in_list ? "󰅀" : "󰅂"})))
+      (sound-fold :open sound_in_list :folding sound_in_folding
+                  :h {arraylength(vol.sources) > 5.5 ? 209 : 38 * arraylength(vol.sources)}
+        (device-picker :devices {vol.sources} :set-cmd "pactl set-default-source"))
+
+      (section :title "APPS")
+      (label :class "p-empty" :xalign 0 :visible {arraylength(vol.apps) == 0} :text "Nothing is playing")
+      (scroll-list :count {arraylength(vol.apps)}
+        (box :orientation "v" :space-evenly false
+         (for app in {vol.apps}
+          (slider :value {app.volume} :muted {app.muted} :icon {app.icon} :muted-icon {app.icon}
+                  :label {app.name}
+                  :onchange "pactl set-sink-input-volume ${app.id} $v%"
+                  :onmute "pactl set-sink-input-mute ${app.id} toggle"))))))
+
+
+; ---------- Keyboard layout ----------
+
+(defwidget lang-content []
+  (box :orientation "v" :space-evenly false
+      (box :orientation "v" :space-evenly false
+        (for l in {kb.layouts}
+          (eventbox :class "row ${l.code == hypr.layout ? 'sel' : ''}"
+                    :onclick "hyprctl switchxkblayout all ${l.index}"
+            (box :class "row-in" :space-evenly false :spacing 10
+              (label :class "kbd" :valign "center" :text {l.code})
+              (label :class "name" :xalign 0 :hexpand true :text {l.name})
+              (label :class "ic" :text {l.code == hypr.layout ? "󰄬" : ""})))))
+      (label :class "hint" :xalign 0 :visible {kb.shortcut != ""} :text "${kb.shortcut} to switch")))
+
+
+; ---------- panel window ----------
+
+; Content of panel NAME: its NAME-content widget.
+(defwidget panel-content [name]
+  (literal :content "(${name}-content)"))
+
+; One window for every panel (scripts/panel.py opens it with --id panel-NAME
+; and the arguments from panels.json).
+(defwindow panel-window [name x cls]
+  :monitor 0
+  :geometry (geometry :x "${x}px" :y "0px" :anchor "top right")
+  :stacking "overlay"
+  :namespace "eww-panel"
+  :focusable false
+  (box :class "panel-frame"
+    (animated :name name :cls cls
+      (panel-content :name name))))
+
+; ---------- morph plate ----------
+
+; Content of one panel inside the morph plate, placed and styled exactly as
+; in its own panel: same .panel classes (padding, width, nested styles) but
+; with a transparent plate (.panel.morph-content in eww.scss).
+(defwidget morph-content [name cls opacity]
+  (box :class "panel morph-content ${cls}"
+       :halign "start" :valign "start" :style "opacity: ${opacity};"
+    (panel-content :name name)))
+
+; Plate that slides from one panel to the other when switching
+; (scripts/panel.py), cross-fading their content on the way. The window spans
+; both panels; the plate is placed with margins from the animated rectangle
+; panel_anim.m (screen coordinates). The content sits in an overlay: GTK
+; gives overlay children their own clipping window no bigger than the plate,
+; so content larger than the plate is cut at its edge. m.v shows the plate: the plate is
+; opaque, so shown over a panel at the same place it covers it completely.
+(defwindow panel-morph [ux uw uh from from_cls to to_cls]
+  :monitor 0
+  :geometry (geometry :x "${ux}px" :y "0px" :width "${uw}px" :height "${uh}px" :anchor "top left")
+  :stacking "overlay"
+  :namespace "eww-panel"
+  :focusable false
+  (box :class "panel-morph-area"
+    (box :halign "start" :valign "start"
+         :style "margin-left: ${round(panel_anim.m.x - ux, 0)}px; margin-top: ${round(panel_anim.m.y - 38, 0)}px;"
+      (overlay
+        (box :class "panel morph"
+             :style "opacity: ${panel_anim.m.v}; min-width: ${round(panel_anim.m.w - 2, 0)}px; min-height: ${round(panel_anim.m.h - 2, 0)}px;")
+        (morph-content :name from :cls from_cls :opacity {panel_anim.m.a})
+        (morph-content :name to :cls to_cls :opacity {panel_anim.m.b})))))
+
+; ---------- Wi-Fi password ----------
+
+; Opened by scripts/net.py for a network that needs a password: panels can't
+; take keyboard input, this window can. Enter or Connect connects, Esc
+; (Hyprland bind) or Cancel closes. The password goes to net.py in a quoted
+; heredoc, so no character of it is interpreted by the shell; as it is typed
+; it is stashed for the Connect button (a private file, removed on close).
+(defwindow wifi-pass [id ssid]
+  :monitor 0
+  :geometry (geometry :x "0px" :y "0px" :anchor "center")
+  :stacking "overlay" :namespace "eww-dialog" :focusable true
+  (box :class "dialog" :orientation "v" :space-evenly false
+    (panel-head :icon "󰤥" :title ssid)
+    (label :class "cap" :xalign 0 :text "Password")
+    (box :class "field" :space-evenly false :spacing 8
+      (input :class "pw" :hexpand true :password {!wifi_pw_show} :timeout "2s"
+             :onchange "~/.config/eww/scripts/net.py stash <<'EWW_PASSWORD_END'
+{}
+EWW_PASSWORD_END"
+             :onaccept "~/.config/eww/scripts/net.py password ${id} <<'EWW_PASSWORD_END'
+{}
+EWW_PASSWORD_END")
+      (button :class "eye" :valign "center" :onclick "eww update wifi_pw_show=${!wifi_pw_show}"
+              {wifi_pw_show ? "󰈉" : "󰈈"}))
+    (box :class "dlg-btns" :space-evenly false :spacing 8 :halign "end"
+      (button :class "mini outline" :onclick "~/.config/eww/scripts/net.py cancel" "Cancel")
+      (button :class "mini primary" :onclick "~/.config/eww/scripts/net.py password ${id} --stashed" "Connect"))))
+
+; ---------- Bluetooth pairing ----------
+
+; scripts/bt-agent.py is BlueZ's pairing agent: it streams the open request
+; here and opens bt-pair for it. Pair (scripts/bt-action.py) calls
+; Device1.Pair through busctl, which has no agent of its own, so BlueZ asks
+; this one (bluetoothctl would answer with its own agent, which nobody sees).
+; A PIN goes to bt-agent.py in a
+; quoted heredoc, as the Wi-Fi password does; Esc (Hyprland bind) declines.
+;   kind: pin | passkey (type it), confirm (same code on the device?),
+;         authorize | service (allow?), display (type this on the device)
+(deflisten btpair :initial '{"kind":"","device":"","code":"","entered":0}'
+  "~/.config/eww/scripts/bt-agent.py")
+
+(defwindow bt-pair
+  :monitor 0
+  :geometry (geometry :x "0px" :y "0px" :anchor "center")
+  :stacking "overlay" :namespace "eww-bt-dialog" :focusable true
+  (box :class "dialog" :orientation "v" :space-evenly false
+    (panel-head :icon "󰂯" :title {btpair.device})
+    (label :class "cap ${btpair.kind == 'authorize' || btpair.kind == 'service' ? 'ask' : ''}" :xalign 0
+           :text {btpair.kind == "pin" ? "Enter the device's PIN"
+                  : btpair.kind == "passkey" ? "Enter the code shown on the device"
+                  : btpair.kind == "confirm" ? "Does the device show this code?"
+                  : btpair.kind == "authorize" ? "Pair with this device?"
+                  : btpair.kind == "service" ? "Allow this device to connect?"
+                  : "Type it on the device, then Enter"})
+    (label :class "code" :visible {btpair.kind == "confirm" || btpair.kind == "display"}
+           :text {btpair.code})
+    (box :class "field" :space-evenly false :visible {btpair.kind == "pin" || btpair.kind == "passkey"}
+      (input :class "pw" :hexpand true :timeout "2s"
+             :onchange "~/.config/eww/scripts/bt-agent.py stash <<'EWW_PIN_END'
+{}
+EWW_PIN_END"
+             :onaccept "~/.config/eww/scripts/bt-agent.py reply yes --stdin <<'EWW_PIN_END'
+{}
+EWW_PIN_END"))
+    (box :class "dlg-btns" :space-evenly false :spacing 8 :halign "end"
+      (button :class "mini outline" :onclick "~/.config/eww/scripts/bt-agent.py reply no"
+              {btpair.kind == "display" ? "Cancel" : "Decline"})
+      (button :class "mini primary" :visible {btpair.kind != "display"}
+              :onclick "~/.config/eww/scripts/bt-agent.py reply yes --stashed"
+              {btpair.kind == "service" ? "Allow" : "Pair"}))))
+
+; ---------- volume / brightness plate ----------
+
+; Shown by scripts/osd.py (the volume and brightness keys) for 1.5 s after
+; the last press. Not focusable and not clickable: it never takes input.
+(defvar osd '{"icon":"","value":0,"muted":false}')
+
+(defwindow osd-window
+  :monitor 0
+  :geometry (geometry :x "0px" :y "80px" :anchor "bottom center")
+  :stacking "overlay" :namespace "eww-osd" :focusable false
+  (box :class "osd ${osd.muted ? 'muted' : ''}" :space-evenly false :spacing 13
+    (label :class "ic" :text {osd.icon})
+    (progress :class "bar" :valign "center" :value {osd.value > 100 ? 100 : osd.value})
+    (label :class "val" :xalign 1 :text "${osd.value}%")))

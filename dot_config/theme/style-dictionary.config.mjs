@@ -1,6 +1,7 @@
 import { neovimColors } from "./formats/neovim.mjs";
 import { tmuxColors } from "./formats/tmux.mjs";
 import { zshColors } from "./formats/zsh.mjs";
+import { ewwColors, ewwRefreshIcon } from "./formats/eww.mjs";
 
 export default {
   source: ["tokens/**/*.json"],
@@ -96,6 +97,8 @@ white = "${color("bright.white")}"
       "neovim/colors": neovimColors,
       "tmux/colors": tmuxColors,
       "zsh/colors": zshColors,
+      "eww/colors": ewwColors,
+      "eww/refresh-icon": ewwRefreshIcon,
     },
   },
   platforms: {
@@ -146,6 +149,20 @@ white = "${color("bright.white")}"
         {
           destination: "cyberpunk-dark.zsh",
           format: "zsh/colors",
+        },
+      ],
+    },
+    eww: {
+      transformGroup: "js",
+      buildPath: "generated/eww/",
+      files: [
+        {
+          destination: "cyberpunk-dark.scss",
+          format: "eww/colors",
+        },
+        {
+          destination: "refresh.svg",
+          format: "eww/refresh-icon",
         },
       ],
     },

@@ -1,0 +1,136 @@
+; Top bar. Colors come from ~/.config/theme (generated/eww/cyberpunk-dark.scss).
+
+(include "./panels.yuck")
+
+(deflisten hypr
+  :initial '{"workspaces":[],"window":{"class":"","title":""},"layout":""}'
+  "~/.config/eww/scripts/hypr.py")
+
+(deflisten sys
+  :initial '{"net":{"type":"none","device":"","ssid":"","signal":null},"vpn":{"on":false,"device":""},"bat":{"capacity":"--","status":"","state":"normal","icon":""}}'
+  "~/.config/eww/scripts/system.py")
+
+(deflisten vol
+  :initial '{"volume":0,"muted":false,"icon":"","output":"","mic":{"volume":0,"muted":false,"label":""},"recording":"","sinks":[],"sources":[],"apps":[]}'
+  "~/.config/eww/scripts/audio.py")
+
+(deflisten bt
+  :initial '{"powered":false,"discovering":false,"state":"off","paired":[],"available":[],"tip":[]}'
+  "~/.config/eww/scripts/bt.py")
+
+; Number of tray items registered with eww's StatusNotifierWatcher (0 when it is not up).
+(defpoll tray_items :interval "2s" :initial "0"
+  "busctl --user get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems 2>/dev/null | awk 'END{print $2+0}'")
+
+(defpoll clock :interval "5s" :initial "" "date '+%H:%M'")
+
+; ---------- left ----------
+
+(defwidget workspaces []
+  (box :class "workspaces" :space-evenly false :spacing 2
+    (for ws in {hypr.workspaces}
+      (button :class "ws ${ws.state}" :valign "center"
+              :onclick "hyprctl dispatch 'hl.dsp.focus({ workspace = ${ws.id} })'"
+        {ws.letter}))))
+
+(defwidget window-title []
+  (box :class "title" :space-evenly false :visible {hypr.window.class != ""}
+    (label :class "cls" :text {hypr.window.class})
+    (label :class "dot" :text "·")
+    (label :class "text" :text {hypr.window.title})))
+
+; ---------- right ----------
+
+; Hover hint: one short line, same look for every icon.
+(defwidget tip [text ?class]
+  (label :class "tip ${class}" :text text))
+
+; Bar icons that open a panel: while their panel is open the icon is shown
+; without its tooltip, so the hint does not hang over the panel.
+
+; Network: the glyph shows the connection (cable, Wi-Fi, none), the color
+; the VPN (magenta when on); the panel has Internet, VPN and Bluetooth.
+(defwidget net-icon []
+  (eventbox :class "hover ${open_panel == 'net' ? 'open' : ''}" :valign "center"
+            :onclick "EWW_PANEL_DETACHED=1 setsid -f ~/.config/eww/scripts/panel.py net >/dev/null 2>&1"
+    (label :class "mod ic ${sys.net.type == 'none' ? 'err' : sys.vpn.on ? 'vpn-on' : 'on'}"
+           :text {sys.net.type == "ethernet" ? "󰈀" : sys.net.type == "wifi" ? "󰖩" : "󰖪"})))
+
+(defwidget vol-icon []
+  (eventbox :class "hover ${open_panel == 'sound' ? 'open' : ''}" :valign "center"
+            :onclick "EWW_PANEL_DETACHED=1 setsid -f ~/.config/eww/scripts/panel.py sound >/dev/null 2>&1"
+            :onscroll "[ {} = up ] && wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+ || wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
+    (box :class "mod vol ${vol.muted ? 'muted' : ''}"
+      (label :class "ic" :text {vol.icon}))))
+
+(defwidget net-status []
+  (box :class "toggles" :space-evenly false
+    (tooltip :visible {open_panel != "net"}
+      (tip :class {sys.net.type == "none" ? "err" : ""}
+           :text {(sys.net.type == "wifi" ? sys.net.ssid + " " + sys.net.signal + "%"
+                   : sys.net.type == "ethernet" ? sys.net.device
+                   : "no network")
+                  + " · " + (sys.vpn.on ? "VPN " + sys.vpn.device : "VPN off")
+                  + " · BT " + (bt.powered ? (bt.state == "connected" ? "connected" : "on") : "off")})
+      (net-icon))
+    (box :visible {open_panel == "net"}
+      (net-icon))))
+
+; Shown only while an app records from a microphone: accent, or red and
+; crossed out when the microphone is muted. The tooltip names the apps. It is
+; left of the network icon so the icons that open panels never move.
+(defwidget mic-status []
+  (tooltip :visible {vol.recording != ""}
+    (tip :text "Recording: ${vol.recording}")
+    (box :class "mod mic ${vol.mic.muted ? 'muted' : 'live'}" :valign "center"
+      (label :class "ic" :text {vol.mic.muted ? "󰍭" : "󰍬"}))))
+
+(defwidget right []
+  (box :class "right" :halign "end" :space-evenly false
+    (systray :class "tray" :spacing 9 :icon-size 18)
+    (label :class "sep" :text "│" :visible {tray_items != "0"})
+    (mic-status)
+    (net-status)
+    (eventbox :class "lang-hit ${open_panel == 'lang' ? 'open' : ''}" :valign "center"
+              :onclick "EWW_PANEL_DETACHED=1 setsid -f ~/.config/eww/scripts/panel.py lang >/dev/null 2>&1"
+      (label :class "lang" :text {hypr.layout}))
+    (box :class "toggles" :space-evenly false
+      (tooltip :visible {open_panel != "sound"}
+        (tip :text "${vol.volume}%")
+        (vol-icon))
+      (box :visible {open_panel == "sound"}
+        (vol-icon))
+      (tooltip
+        (tip :text "${sys.bat.capacity}%")
+        (eventbox :class "hover" :valign "center"
+          (box :class "mod bat ${sys.bat.state}"
+            (label :class "ic" :text {sys.bat.icon})))))
+    (label :class "clock" :text clock)
+    ; keep scripts/anim.py running (see panel_anim in panels.yuck) and the
+    ; panels' data ready: started only when a panel opened, the first data
+    ; came mid-animation, resized the panel and stalled the animation
+    (label :visible false :text {panel_anim.m.x})
+    (label :visible false :text {net.wifi_on})
+    (label :visible false :text {arraylength(kb.layouts)})
+    ; the Bluetooth pairing agent (panels.yuck) must run all the time
+    (label :visible false :text {btpair.kind})))
+
+; ---------- bar ----------
+
+(defwidget bar []
+  (centerbox :class "bar"
+    (box :class "left" :halign "start" :space-evenly false
+      (workspaces)
+      (label :class "sep" :text "│")
+      (window-title))
+    (box)
+    (right)))
+
+(defwindow bar
+  :monitor 0
+  :geometry (geometry :x "0px" :y "0px" :width "100%" :height "38px" :anchor "top center")
+  :stacking "fg"
+  :namespace "eww-bar"
+  :exclusive true
+  :focusable false
+  (bar))

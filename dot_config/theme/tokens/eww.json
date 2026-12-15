@@ -1,0 +1,26 @@
+{
+  "color": {
+    "component": {
+      "eww": {
+        "$type": "color",
+        "background": { "$value": "{color.semantic.background}" },
+        "border": { "$value": "{color.semantic.border}" },
+        "hover": { "$value": "{color.semantic.surface_alt}" },
+        "tooltip_background": { "$value": "{color.semantic.surface}" },
+        "foreground": { "$value": "{color.semantic.foreground}" },
+        "foreground_muted": { "$value": "{color.semantic.foreground_muted}" },
+        "inactive": { "$value": "{color.palette.neutral.600}" },
+        "accent": { "$value": "{color.semantic.accent}" },
+        "success": { "$value": "{color.semantic.success}" },
+        "warning": { "$value": "{color.semantic.warning}" },
+        "caution": { "$value": "{color.palette.orange.500}" },
+        "error": { "$value": "{color.semantic.error}" },
+        "cpu": { "$value": "{color.semantic.info}" },
+        "gpu": { "$value": "{color.semantic.purple}" },
+        "mem": { "$value": "{color.semantic.accent_secondary}" },
+        "fan": { "$value": "{color.semantic.info}" },
+        "vpn": { "$value": "{color.semantic.accent_secondary}" }
+      }
+    }
+  }
+}
