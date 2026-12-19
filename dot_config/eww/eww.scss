@@ -471,6 +471,7 @@ window { background-color: transparent; }
 }
 .osd .ic { font-size: 20px; min-width: 23px; }
 .osd .val { color: $foreground_muted; min-width: 43px; }
+.osd .text { min-width: 80px; }  // "Camera off": the plate keeps its size for "on"
 // GTK's own progress bar styles (borders, shadows, margins) are cleared
 .osd progressbar { background: none; border: none; box-shadow: none; padding: 0; margin: 0; }
 .osd progressbar trough {

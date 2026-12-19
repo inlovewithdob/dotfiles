@@ -113,7 +113,9 @@
     (label :visible false :text {net.wifi_on})
     (label :visible false :text {arraylength(kb.layouts)})
     ; the Bluetooth pairing agent (panels.yuck) must run all the time
-    (label :visible false :text {btpair.kind})))
+    (label :visible false :text {btpair.kind})
+    ; and so must the watcher of the camera switch (panels.yuck)
+    (label :visible false :text camera)))
 
 ; ---------- bar ----------
 

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Volume and brightness keys: change the value and show it in a plate at
 the bottom of the screen (eww window `osd-window`) for 1.5 s after the last
-press. Not named `osd`: eww gives a window its name as a CSS class, and the
+press. The plate also tells when the camera switch is flipped. Not named `osd`: eww gives a window its name as a CSS class, and the
 plate's .osd style would paint the window itself (square corners).
 
   osd.py volume up|down|mute
   osd.py brightness up|down
+  osd.py camera on|off      only show it (camera.py watches the switch)
 
 Hyprland binds the laptop keys to this (hyprland.lua). The commands are the
 ones those binds ran before.
@@ -32,6 +33,7 @@ ACTIONS = {
 }
 VOLUME_ICONS = ((60, "\U000f057e"), (30, "\U000f0580"), (0, "\U000f057f"))
 VOLUME_MUTED = "\U000f0581"
+CAMERA_ICONS = {"on": "\U000f0567", "off": "\U000f0568"}
 BRIGHTNESS_ICONS = ((67, "\U000f00e0"), (34, "\U000f00df"), (0, "\U000f00de"))
 
 
@@ -51,7 +53,7 @@ def volume():
         return None
     muted = "[MUTED]" in words
     icon = VOLUME_MUTED if muted else next(i for limit, i in VOLUME_ICONS if value >= limit)
-    return {"icon": icon, "value": value, "muted": muted}
+    return {"icon": icon, "value": value, "muted": muted, "label": ""}
 
 
 def brightness():
@@ -64,7 +66,13 @@ def brightness():
     # the keys step in brightnessctl's -e4 scale, so show that scale
     value = round(100 * (current / top) ** 0.25) if top else 0
     icon = next(i for limit, i in BRIGHTNESS_ICONS if value >= limit)
-    return {"icon": icon, "value": value, "muted": False}
+    return {"icon": icon, "value": value, "muted": False, "label": ""}
+
+
+def camera(state):
+    # a label instead of the bar and the percentage
+    return {"icon": CAMERA_ICONS[state], "value": 0, "muted": state == "off",
+            "label": f"Camera {state}"}
 
 
 def keep_shown():
@@ -104,10 +112,13 @@ def keep_shown():
 def main():
     kind, action = (sys.argv[1:3] + ["", ""])[:2]
     command = ACTIONS.get((kind, action))
-    if not command:
-        sys.exit(f"usage: {sys.argv[0]} volume up|down|mute | brightness up|down")
-    run(*command)
-    state = volume() if kind == "volume" else brightness()
+    if kind == "camera" and action in CAMERA_ICONS:
+        state = camera(action)
+    elif command:
+        run(*command)
+        state = volume() if kind == "volume" else brightness()
+    else:
+        sys.exit(f"usage: {sys.argv[0]} volume up|down|mute | brightness up|down | camera on|off")
     if state:
         run("eww", "update", "osd=" + json.dumps(state, ensure_ascii=False))
         keep_shown()

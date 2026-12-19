@@ -545,15 +545,21 @@ EWW_PIN_END"))
 
 ; ---------- volume / brightness plate ----------
 
-; Shown by scripts/osd.py (the volume and brightness keys) for 1.5 s after
-; the last press. Not focusable and not clickable: it never takes input.
-(defvar osd '{"icon":"","value":0,"muted":false}')
+; Shown by scripts/osd.py (the volume and brightness keys, the camera switch)
+; for 1.5 s after the last press. LABEL replaces the bar and the percentage.
+; Not focusable and not clickable: it never takes input.
+(defvar osd '{"icon":"","value":0,"muted":false,"label":""}')
+(deflisten camera :initial "" "~/.config/eww/scripts/camera.py")  ; on, off
 
+; The outer box has no class: eww copies the class of a window's root widget
+; to the window once, so "muted" there stayed until the window was reopened.
 (defwindow osd-window
   :monitor 0
   :geometry (geometry :x "0px" :y "80px" :anchor "bottom center")
   :stacking "overlay" :namespace "eww-osd" :focusable false
-  (box :class "osd ${osd.muted ? 'muted' : ''}" :space-evenly false :spacing 13
-    (label :class "ic" :text {osd.icon})
-    (progress :class "bar" :valign "center" :value {osd.value > 100 ? 100 : osd.value})
-    (label :class "val" :xalign 1 :text "${osd.value}%")))
+  (box
+    (box :class "osd ${osd.muted ? 'muted' : ''}" :space-evenly false :spacing 13
+      (label :class "ic" :text {osd.icon})
+      (label :class "text" :xalign 0 :visible {osd.label != ""} :show-truncated false :text {osd.label})
+      (progress :class "bar" :valign "center" :visible {osd.label == ""} :value {osd.value > 100 ? 100 : osd.value})
+      (label :class "val" :xalign 1 :visible {osd.label == ""} :text "${osd.value}%"))))
